@@ -3,9 +3,9 @@ import AppKit
 import MetalKit
 import SwiftUI
 
-/// The opening: the logo film plays, and when its rippling lens appears over the logo, the lens
-/// doesn't stop where the film stops it. It keeps growing, the X with it, until it fills the window,
-/// then lets go and leaves the mark at rest. (The lens is drawn live; see `LensShader`.)
+/// The opening: the logo film plays exactly as it is, the X its own size. What is added is only
+/// what the film stops short of: its ripple carries on outward, over the whole window, as rings of
+/// the same glass with the same blue glints (see `WaveShader`).
 struct LaunchFilm: NSViewRepresentable {
     /// The film is over; the introduction can take the window.
     let onDone: () -> Void
@@ -33,10 +33,9 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
     private var finished = false
     private var keys: Any?
 
-    private var lens: MTKView?
+    private var wave: MTKView?
     private var pipeline: MTLRenderPipelineState?
     private var queue: MTLCommandQueue?
-    private var mark: MTLTexture?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -55,7 +54,7 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         CATransaction.setDisableActions(true)
         filmLayer.frame = bounds
         CATransaction.commit()
-        lens?.frame = bounds
+        wave?.frame = bounds
     }
 
     override func viewDidMoveToWindow() {
@@ -67,13 +66,13 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         player.isMuted = CommandLine.arguments.contains("--mute")
         self.player = player
         filmLayer.player = player
-        prepareLens(asset: AVURLAsset(url: url))
+        prepareWave()
         func at(_ seconds: Double, _ action: @escaping () -> Void) {
             let time = NSValue(time: CMTime(seconds: seconds, preferredTimescale: 600))
             observers.append(player.addBoundaryTimeObserver(forTimes: [time], queue: .main) { MainActor.assumeIsolated(action) })
         }
-        // A frame early, so the live lens is already up when the film's own would appear.
-        at(LensShader.begins - 0.03) { [weak self] in self?.showLens() }
+        at(WaveShader.begins) { [weak self] in self?.wave?.isPaused = false; self?.wave?.isHidden = false }
+        at(WaveShader.ends + 0.05) { [weak self] in self?.wave?.isPaused = true; self?.wave?.isHidden = true }
         at(Self.endAt) { [weak self] in self?.finish() }
         // If the film can't play at all, don't leave a black window behind.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.endAt + 2) { [weak self] in self?.finish() }
@@ -96,63 +95,54 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         onDone()
     }
 
-    // MARK: Lens
+    // MARK: Wave
 
-    /// Compiles the lens and takes the resting mark from the film's last second. If any of it
-    /// fails the film simply plays as it is.
-    private func prepareLens(asset: AVAsset) {
+    /// A clear layer over the film that draws the wave. If it can't be set up the film just plays.
+    private func prepareWave() {
         guard let device = MTLCreateSystemDefaultDevice(),
-              let library = try? device.makeLibrary(source: LensShader.source, options: nil) else { return }
+              let library = try? device.makeLibrary(source: WaveShader.source, options: nil) else { return }
         let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: "lens_vertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "lens_fragment")
-        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor),
-              let frame = try? generator.copyCGImage(at: CMTime(seconds: 3.5, preferredTimescale: 600), actualTime: nil),
-              let texture = try? MTKTextureLoader(device: device).newTexture(cgImage: frame, options: [.SRGB: false]) else { return }
+        descriptor.vertexFunction = library.makeFunction(name: "wave_vertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "wave_fragment")
+        let attachment = descriptor.colorAttachments[0]!
+        attachment.pixelFormat = .bgra8Unorm
+        // It adds its light to the film under it.
+        attachment.isBlendingEnabled = true
+        attachment.sourceRGBBlendFactor = .one
+        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment.sourceAlphaBlendFactor = .one
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return }
         self.pipeline = pipeline
         queue = device.makeCommandQueue()
-        mark = texture
 
         let view = MTKView(frame: bounds, device: device)
         view.colorPixelFormat = .bgra8Unorm
         view.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        view.layer?.isOpaque = false
         view.isPaused = true
         view.enableSetNeedsDisplay = false
         view.isHidden = true
         view.delegate = self
         addSubview(view)
-        lens = view
-    }
-
-    private func showLens() {
-        guard let lens, !finished else { return }
-        lens.frame = bounds
-        lens.isPaused = false
-        lens.isHidden = false
-        // The film keeps running underneath for its sound; the picture is the lens from here on.
-        filmLayer.isHidden = true
+        wave = view
     }
 
     nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     nonisolated func draw(in view: MTKView) {
         MainActor.assumeIsolated {
-            guard let pipeline, let queue, let mark, let player,
+            guard let pipeline, let queue, let player,
                   let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return }
             let size = view.drawableSize
             let fit = min(size.width / 1920, size.height / 1080)
-            var uniforms = LensShader.uniforms(at: player.currentTime().seconds, corner: hypot(size.width, size.height) / 2 / fit)
+            var uniforms = WaveShader.uniforms(at: player.currentTime().seconds, corner: hypot(size.width, size.height) / 2 / fit)
             uniforms.size = SIMD2(Float(size.width), Float(size.height))
             uniforms.fit = Float(fit)
             guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
             encoder.setRenderPipelineState(pipeline)
-            encoder.setFragmentTexture(mark, index: 0)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<LensShader.Uniforms>.stride, index: 0)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<WaveShader.Uniforms>.stride, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
             buffer.present(drawable)
