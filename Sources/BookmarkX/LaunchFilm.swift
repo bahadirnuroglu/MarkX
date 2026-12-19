@@ -38,6 +38,9 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
     private var pipeline: MTLRenderPipelineState?
     private var queue: MTLCommandQueue?
     private var mark: MTLTexture?
+    /// Film time and the display's clock at the moment the live picture took over. Frames are timed
+    /// from these, not by asking the player where it is: its answer moves in steps, which shows as stutter.
+    private var takeover: (film: Double, clock: Double)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -76,6 +79,7 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         // On the film's own cut, so nothing shows where one picture hands over to the other.
         at(OilShader.cut) { [weak self] in
             guard let self, let oil = self.oil, !self.finished else { return }
+            self.takeover = (self.player?.currentTime().seconds ?? OilShader.cut, CACurrentMediaTime())
             oil.isPaused = false
             oil.isHidden = false
             self.filmLayer.isHidden = true
@@ -129,6 +133,7 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
         view.isPaused = true
         view.enableSetNeedsDisplay = false
+        view.preferredFramesPerSecond = 120
         view.isHidden = true
         view.delegate = self
         addSubview(view)
@@ -142,7 +147,8 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
             guard let pipeline, let queue, let mark, let player,
                   let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return }
             let size = view.drawableSize
-            var uniforms = OilShader.uniforms(at: player.currentTime().seconds, windowAspect: size.width / max(1, size.height))
+            let film = takeover.map { $0.film + (CACurrentMediaTime() - $0.clock) } ?? player.currentTime().seconds
+            var uniforms = OilShader.uniforms(at: film, windowAspect: size.width / max(1, size.height))
             uniforms.sizeX = Float(size.width)
             uniforms.sizeY = Float(size.height)
             guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }

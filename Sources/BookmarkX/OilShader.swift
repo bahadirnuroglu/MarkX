@@ -68,14 +68,16 @@ enum OilShader {
     // is at waveFront, it trails off behind over waveTail, and it never comes nearer than waveKeep.
     static float envelope(float r, constant U &u) {
         float behind = u.waveFront - r;
-        float lead = smoothstep(-0.04, 0.10, behind);
+        // Every edge of it is a long, gentle ramp: nothing starts or stops on a line.
+        float lead = smoothstep(-0.10, 0.32, behind);
         float trail = exp(-max(0.0, behind) / max(u.waveTail, 1e-3));
-        return lead * trail * smoothstep(u.waveKeep, u.waveKeep + 0.12, r);
+        return lead * trail * smoothstep(u.waveKeep, u.waveKeep + 0.34, r);
     }
     static float wave(float2 p, constant U &u) {
         if (u.waveAmp <= 0.0) return 0.0;
         float r = length(p);
-        return u.waveAmp * envelope(r, u) * sin(6.2831853 * r / u.waveWavelength - u.wavePhase);
+        // Crests keep their place behind the leading edge, so the whole train moves as one thing.
+        return u.waveAmp * envelope(r, u) * sin(6.2831853 * (u.waveFront - r) / u.waveWavelength);
     }
 
     static float surface(float2 p, constant U &u) { return lensZ(p, u) + ripples(p, u) + wave(p, u); }
@@ -164,7 +166,10 @@ enum OilShader {
             float spread = u.defocus * u.depth * abs(curv) * 0.02 * texelsPerUnit;
             float lod = u.blur + log2(1.0 + spread);
 
-            float jitter = hash(pos.xy);
+            // Evenly spaced wavelengths, and enough of them that the colour fringes are smooth gradients.
+            // (The film dithers them and averages eight exposures per frame; a single live frame
+            // dithered that way is grainy.)
+            float jitter = 0.5;
             float3 acc = float3(0.0), wsum = float3(0.0);
             int count = max(int(u.wavelengths), 1);
             for (int i = 0; i < count; i++) {
@@ -188,8 +193,17 @@ enum OilShader {
             float cosI = clamp(N.z, 0.0, 1.0);
             float r0 = pow((u.iorOil - 1.0) / (u.iorOil + 1.0), 2.0);
             float F = r0 + (1.0 - r0) * pow(1.0 - cosI, 5.0);
-            float gloss = u.reflect + u.waveGloss * envelope(length(p), u);
-            col = col * (1.0 - F) + gloss * F * env(reflect(V, N), u);
+            col = col * (1.0 - F) + u.reflect * F * env(reflect(V, N), u);
+            // The travelling wave catches the light by its own slope alone. Lit through the whole
+            // surface's slope it would also pick out the flattened dome's rim and echoes, which the
+            // film leaves dark, as hairlines across the bands.
+            if (u.waveAmp > 0.0) {
+                float2 dir = length(p) > 1e-5 ? normalize(p) : float2(1.0, 0.0);
+                float slope = (wave(p + dir * h, u) - wave(p - dir * h, u)) / (2.0 * h);
+                float3 Nw = normalize(float3(-slope * dir, 1.0));
+                float Fw = r0 + (1.0 - r0) * pow(1.0 - clamp(Nw.z, 0.0, 1.0), 5.0);
+                col += u.waveGloss * envelope(length(p), u) * Fw * env(reflect(V, Nw), u);
+            }
         }
 
         // the film's finish: white balance, vignette, fade, grade, a soft shoulder, sRGB, crushed blacks
@@ -214,7 +228,7 @@ enum OilShader {
         var logoX: Float = -16 / 9, logoY: Float = -1, logoW: Float = 32 / 9, logoH: Float = 2
         var logoTexelsX: Float = 1920
         var depth: Float = 1, iorOil: Float = 1.47, dispersion: Float = 60, dispersionKnee: Float = 0.3, maxSlope: Float = 0
-        var wavelengths: Float = 12, defocus: Float = 0.05, blur: Float = 0
+        var wavelengths: Float = 28, defocus: Float = 0.05, blur: Float = 0
         var reflect: Float = 1, softbox: Float = 2, horizon: Float = 0.25, ringLight: Float = 1.3, ringWidth: Float = 0.45
         var ballZ: Float = 0, ballR: Float = 0
         var lensR: Float = 0, lensH: Float = 0, lensFlat: Float = 2, lensEdge: Float = 0.8
@@ -306,14 +320,16 @@ enum OilShader {
             // What makes the film's dome visible is its slope catching the ring light (about 0.35).
             // These waves are given that same steepness, so they show as the same soft grey glass
             // rather than as hairlines; they are longer than the rod's ripples so the bands are broad.
-            let wavelength = 0.20
+            // Kept just under that steepness: each flank of a wave is then one soft band of light,
+            // with no bright plateau and no dark hairline along the crest.
+            let wavelength = 0.17
             u.waveWavelength = Float(wavelength)
-            u.waveAmp = Float(0.44 * wavelength / (2 * .pi) * min(1, x / 0.08) * pow(1 - x, 0.35))
-            u.waveGloss = Float(1.25 * pow(1 - x, 0.55))
-            u.wavePhase = Float(2 * .pi * 0.4 * t / wavelength)
+            let ease = min(1, x / 0.18)
+            u.waveAmp = Float(0.30 * wavelength / (2 * .pi) * ease * ease * (3 - 2 * ease) * pow(1 - x, 0.25))
+            u.waveGloss = Float(2.3 * pow(1 - x, 0.8))
             // Inside the dome the film's own optics are untouched; once it has gone flat the waves
             // still keep clear of the mark itself.
-            u.waveKeep = Float(s < 1 ? r - 0.05 : max(0.26, r - 0.05 - 1.1 * (t - 0.58)))
+            u.waveKeep = Float(s < 1 ? r - 0.12 : max(0.20, r - 0.12 - 0.9 * (t - 0.58)))
         }
         return u
     }
