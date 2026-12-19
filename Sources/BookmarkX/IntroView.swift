@@ -15,6 +15,8 @@ struct IntroView: View {
     @State private var forward = true
     @State private var began = Date()
     @State private var keyMonitor: Any?
+    /// Real pictures for the cards, when there are any (see `IntroPictures`).
+    @State private var pictures: [IntroPictures.Picture] = []
 
     /// Debug: `--intro-step <n>` starts on that screen, `--intro-at <seconds>` holds its loop on one moment.
     private static let debugStep: Int? = value(after: "--intro-step").flatMap { Int($0) }
@@ -141,6 +143,7 @@ struct IntroView: View {
         }
         .ignoresSafeArea()
         .onAppear {
+            pictures = IntroPictures.load()
             step = min(pages.count - 1, max(0, Self.debugStep ?? 0))
             began = Date()
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -269,6 +272,20 @@ struct IntroView: View {
             .shadow(color: Color(red: 0.2, green: 0.7, blue: 1).opacity(0.55 * pressed), radius: size * 0.3)
     }
 
+    /// A card for the scenes: one of the real pictures when there are any, a drawn stand-in otherwise.
+    private func thing(_ index: Int, fallback: MiniCard.Kind, width: CGFloat, height: CGFloat) -> MiniCard {
+        MiniCard(kind: fallback, image: pictures.isEmpty ? nil : pictures[index % pictures.count].image, width: width, height: height)
+    }
+
+    /// The colour the search scene looks for: one that a few of the pictures really have.
+    private var searchColour: String {
+        guard !pictures.isEmpty else { return "mavi" }
+        var counts: [String: Int] = [:]
+        for picture in pictures.prefix(21) { for colour in picture.colours where !["siyah", "beyaz", "gri"].contains(colour) { counts[colour, default: 0] += 1 } }
+        if let blue = counts["mavi"], blue >= 3 { return "mavi" }
+        return counts.filter { $0.value >= 2 }.max { $0.value < $1.value }?.key ?? "mavi"
+    }
+
     /// 1. Things arrive from all sides, gather, and go into the bar; a word, Return, saved.
     private func save(_ t: Double) -> some View {
         // where each card comes from, where it rests in the fan, and its tilt there
@@ -296,7 +313,7 @@ struct IntroView: View {
                     // What went in waits here as a small stack until it is saved.
                     ZStack {
                         ForEach(0..<3, id: \.self) { index in
-                            MiniCard(kind: [.photo, .site, .poster][index], width: 38, height: 27)
+                            thing(index + 2, fallback: [.photo, .site, .poster][index], width: 38, height: 27)
                                 .rotationEffect(.degrees(Double(index - 1) * 7))
                                 .offset(x: CGFloat(index - 1) * 4)
                         }
@@ -315,7 +332,7 @@ struct IntroView: View {
                 // then, one after another, into the bar
                 let sink = Self.ramp(t, 2.45 + Double(index) * 0.09, 3.15 + Double(index) * 0.09)
                 let drift = sin(t * 0.9 + Double(index) * 1.7) * 5 * (1 - sink)
-                MiniCard(kind: kinds[index], width: 188, height: 134)
+                thing(index, fallback: kinds[index], width: 188, height: 134)
                     .rotationEffect(.degrees(pose.turn * landed * (1 - sink) + (1 - landed) * pose.turn * 3))
                     .rotation3DEffect(.degrees(16 * (1 - sink)), axis: (1, 0, 0), perspective: 0.5)
                     .scaleEffect((0.7 + 0.3 * arrive) * (1 - 0.82 * sink))
@@ -331,7 +348,8 @@ struct IntroView: View {
 
     /// 2. A wall of everything you kept, leaning away; a word, and what matches comes forward.
     private func find(_ t: Double) -> some View {
-        let query = Self.typed("mavi", t, from: 1.6, to: 2.3)
+        let colour = searchColour
+        let query = Self.typed(colour, t, from: 1.6, to: 2.3)
         let found = Self.ramp(t, 2.4, 3.1)
         let out = 1 - Self.ramp(t, 7.0, 7.5)
         let kinds: [MiniCard.Kind] = [.poster, .site, .type, .palette, .photo, .app, .mono, .photo, .poster, .site, .app, .type,
@@ -343,11 +361,11 @@ struct IntroView: View {
                 ForEach(kinds.indices, id: \.self) { index in
                     let row = index / columns, column = index % columns
                     let kind = kinds[index]
-                    let match = kind == .site || kind == .photo
+                    let match = pictures.isEmpty ? (kind == .site || kind == .photo) : pictures[index % pictures.count].colours.contains(colour)
                     let arrive = Self.pop(t, 0.15 + Double(column) * 0.05 + Double(row) * 0.09, 0.7)
                     let x = (Double(column) - Double(columns - 1) / 2 + (row % 2 == 0 ? 0 : 0.5)) * 132 - 18 * t
                     let lift = match ? found : 0
-                    MiniCard(kind: kind, width: 120, height: 86)
+                    thing(index, fallback: kind, width: 120, height: 86)
                         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.85 * lift), lineWidth: 1.5))
                         .shadow(color: Color(red: 0.15, green: 0.6, blue: 1).opacity(0.7 * lift), radius: 22)
@@ -376,7 +394,7 @@ struct IntroView: View {
             bar(symbol: "magnifyingglass", text: query, placeholder: "Ara", caret: t > 1.2 && t < 6.8 && Int(t * 2.2) % 2 == 0,
                 lit: found * 0.5,
                 trailing: {
-                    Text("6 sonuç").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.55)).opacity(found)
+                    Text("\(pictures.isEmpty ? 6 : kinds.indices.filter { pictures[$0 % pictures.count].colours.contains(colour) }.count) sonuç").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.55)).opacity(found)
                 })
                 .offset(y: 136)
         }
@@ -429,6 +447,8 @@ struct IntroView: View {
 private struct MiniCard: View {
     enum Kind { case site, poster, palette, photo, app, type, mono }
     let kind: Kind
+    /// A real picture to show instead of the drawn face.
+    var image: NSImage?
     var width: CGFloat = 170
     var height: CGFloat = 120
 
@@ -436,7 +456,13 @@ private struct MiniCard: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 15 * u, style: .continuous) }
 
     var body: some View {
-        face
+        Group {
+            if let image {
+                Color(white: 0.1).overlay(Image(nsImage: image).resizable().interpolation(.high).scaledToFill())
+            } else {
+                face
+            }
+        }
             .frame(width: width, height: height)
             .clipShape(shape)
             .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.06)],
@@ -623,5 +649,36 @@ private struct AppWindow: View {
         .background(shape.fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)))
         .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)))
         .shadow(color: .black.opacity(0.6), radius: 30, y: 20)
+    }
+}
+
+/// The pictures the introduction's cards show. A new library is empty, so they come with the app:
+/// any images in the bundle's `IntroImages` folder. If there are none, the ones already saved in
+/// this library are used; and if there are none of those either, the cards are drawn.
+enum IntroPictures {
+    struct Picture {
+        let image: NSImage
+        /// Colour names found in it, for the search scene.
+        let colours: [String]
+    }
+
+    @MainActor
+    static func load() -> [Picture] {
+        let bundled = (Bundle.main.urls(forResourcesWithExtension: nil, subdirectory: "IntroImages") ?? [])
+            .filter { ["jpg", "jpeg", "png", "webp", "heic"].contains($0.pathExtension.lowercased()) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        let fromBundle = bundled.compactMap { url -> Picture? in
+            guard let image = NSImage(contentsOf: url) else { return nil }
+            return Picture(image: image, colours: Keywords.parse(ColorNames.dominant(in: url)))
+        }
+        if fromBundle.count >= 5 { return fromBundle }
+        // What is already here: images first, the newest first.
+        let saved = LibraryStore.shared.search("", limit: 60)
+            .sorted { ($0.kind == .image ? 0 : 1) < ($1.kind == .image ? 0 : 1) }
+            .compactMap { item -> Picture? in
+                guard let image = ThumbCache.shared.image(named: item.thumbName) else { return nil }
+                return Picture(image: image, colours: Keywords.parse(item.colors))
+            }
+        return saved.count >= 5 ? Array(saved.prefix(21)) : []
     }
 }

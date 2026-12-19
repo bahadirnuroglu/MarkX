@@ -17,6 +17,8 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/MarkX"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/MarkX.icns Resources/markx-wordmark-white.svg Resources/markx-menubar.svg Resources/intro.mp4 "$APP/Contents/Resources/"
+# Pictures for the introduction's cards, if any have been added.
+if [ -d Resources/IntroImages ]; then cp -R Resources/IntroImages "$APP/Contents/Resources/IntroImages"; fi
 # The browser extension rides along, so a downloaded app has everything.
 cp -R Extension "$APP/Contents/Resources/Extension"
 codesign --force --sign - "$APP" >/dev/null 2>&1
