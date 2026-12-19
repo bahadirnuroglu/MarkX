@@ -493,6 +493,14 @@ final class LibraryStore: ObservableObject {
                 try db.run("INSERT OR IGNORE INTO item_folders(item_id, folder_id) VALUES(?, ?)", [itemID, target])
             }
         }
+        // Where each board image came from travels too, so pasting the same board on the new Mac adds nothing twice.
+        let origins = (try? source.query("SELECT src, item_id FROM imported_sources") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        if !origins.isEmpty {
+            try db.exec("CREATE TABLE IF NOT EXISTS imported_sources(src TEXT PRIMARY KEY, item_id TEXT)")
+            for (src, itemID) in origins where wanted.contains(itemID) && knownIDs.contains(itemID) {
+                try db.run("INSERT OR IGNORE INTO imported_sources(src, item_id) VALUES(?, ?)", [src, itemID])
+            }
+        }
         try db.exec("COMMIT")
         reload()
         pumpPreviews()
