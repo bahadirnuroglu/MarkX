@@ -17,12 +17,15 @@ struct DetailView: View {
     @State private var keywords: [String] = []
     @State private var newKeyword = ""
     @State private var note = ""
-    @State private var showText = false
+    @State private var copiedText = false
+    /// The note field is shown because "add a note" was pressed, though it is still empty.
+    @State private var addingNote = false
     @State private var keywordHint = false
     @State private var keyMonitor: Any?
     /// Drives the arrival: the picture glides in from the side it was stepped from.
     @State private var settled = false
     @FocusState private var keywordFocused: Bool
+    @FocusState private var noteFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -162,7 +165,7 @@ struct DetailView: View {
     private var panel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                // 1. What it is, and using it.
+                // 1. What it is, and the one or two things people do with it.
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("Başlık ekle", text: $title, axis: .vertical)
                         .textFieldStyle(.plain)
@@ -174,13 +177,15 @@ struct DetailView: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    if item.kind != .note {
-                        TextField("Neden kaydettin? Not ekle", text: $note, axis: .vertical)
+                    // The note shows once there is one; until then it is a quiet link further down.
+                    if item.kind != .note, !note.isEmpty || addingNote {
+                        TextField("Neden kaydettin?", text: $note, axis: .vertical)
                             .textFieldStyle(.plain)
                             .font(.system(size: 13))
                             .foregroundStyle(.secondary)
                             .lineLimit(1...8)
                             .padding(.top, 4)
+                            .focused($noteFocused)
                             .onSubmit(commit)
                     }
                 }
@@ -189,9 +194,13 @@ struct DetailView: View {
 
                 Divider().opacity(0.5)
 
-                // 2. How it will be found.
+                // 2. How it will be found: keywords and folders together, one line to add to.
                 VStack(alignment: .leading, spacing: 10) {
-                    label("Anahtar kelimeler", hint: keywordHint ? "en az bir kelime kalmalı" : "bunlarla bulursun")
+                    if keywordHint {
+                        Text("En az bir anahtar kelime kalmalı")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
+                    }
                     FlowLayout(spacing: 6) {
                         ForEach(keywords, id: \.self) { word in
                             KeywordChip(word: word) {
@@ -201,10 +210,18 @@ struct DetailView: View {
                                 commit()
                             }
                         }
-                        TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : "+ ekle", text: $newKeyword)
+                        FolderMenu(selection: Binding(
+                            get: { Set(item.folderIDs) },
+                            set: { chosen in
+                                let before = Set(item.folderIDs)
+                                for id in chosen.subtracting(before) { store.setFolder(id, contains: true, for: [item.id]) }
+                                for id in before.subtracting(chosen) { store.setFolder(id, contains: false, for: [item.id]) }
+                            }))
+                            .frame(height: 28)
+                        TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : "+ kelime", text: $newKeyword)
                             .textFieldStyle(.plain)
                             .font(.system(size: 13, weight: .medium))
-                            .frame(minWidth: keywords.isEmpty ? 190 : 70, maxWidth: 190)
+                            .frame(minWidth: keywords.isEmpty ? 190 : 76, maxWidth: 190)
                             .frame(height: 28)
                             .focused($keywordFocused)
                             .onSubmit { addKeyword(); keywordFocused = true }
@@ -219,8 +236,8 @@ struct DetailView: View {
                             }
                     }
                     .animation(Motion.spring, value: keywords)
-                    // A few quiet suggestions; the full list only while you are adding.
-                    let shown = Array(keywordSuggestions.prefix(keywordFocused ? 8 : 3))
+                    // Suggestions only while you are adding a word; otherwise they are noise.
+                    let shown = keywordFocused ? Array(keywordSuggestions.prefix(6)) : []
                     if !shown.isEmpty {
                         FlowLayout(spacing: 4) {
                             ForEach(shown, id: \.self) { word in
@@ -245,72 +262,45 @@ struct DetailView: View {
                                 .help("“\(word)” kelimesini ekle")
                             }
                         }
-                        .animation(Motion.spring, value: shown)
+                        .transition(.opacity)
                     }
-                    // Folders: optional, and one item can sit in several.
-                    FolderMenu(selection: Binding(
-                        get: { Set(item.folderIDs) },
-                        set: { chosen in
-                            let before = Set(item.folderIDs)
-                            for id in chosen.subtracting(before) { store.setFolder(id, contains: true, for: [item.id]) }
-                            for id in before.subtracting(chosen) { store.setFolder(id, contains: false, for: [item.id]) }
-                        }))
-                        .padding(.top, 4)
                 }
+                .animation(Motion.spring, value: keywordFocused)
 
-                // 3. What the app worked out on its own — also searchable, but secondary.
-                if !item.colors.isEmpty || !item.ocrText.isEmpty {
-                    Divider().opacity(0.5)
-                    VStack(alignment: .leading, spacing: 14) {
-                        if !item.colors.isEmpty {
-                            HStack(spacing: 7) {
-                                ForEach(Keywords.parse(item.colors), id: \.self) { name in
-                                    Button {
-                                        onClose()
-                                        store.searchRequest = name
-                                    } label: {
-                                        Circle().fill(ColorNames.swatch(name) ?? .gray)
-                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.3)))
-                                            .frame(width: 16, height: 16)
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(.pressable)
-                                    .hoverLift(scale: 1.25)
-                                    .help("\(name): bu renkteki kayıtları ara")
-                                    .accessibilityLabel("\(name) renkli kayıtları ara")
-                                }
-                            }
+                // 3. One thin line for the rest: colours to search by, the text in the image, a note.
+                HStack(spacing: 7) {
+                    ForEach(Keywords.parse(item.colors), id: \.self) { name in
+                        Button {
+                            onClose()
+                            store.searchRequest = name
+                        } label: {
+                            Circle().fill(ColorNames.swatch(name) ?? .gray)
+                                .overlay(Circle().strokeBorder(Color.white.opacity(0.3)))
+                                .frame(width: 14, height: 14)
+                                .contentShape(Circle())
                         }
-                        if !item.ocrText.isEmpty {
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Button { withAnimation(.easeOut(duration: 0.15)) { showText.toggle() } } label: {
-                                        HStack(spacing: 5) {
-                                            Image(systemName: "chevron.right")
-                                                .font(.system(size: 9, weight: .bold))
-                                                .rotationEffect(.degrees(showText ? 90 : 0))
-                                            Text("Görseldeki yazı").font(.system(size: 12, weight: .medium))
-                                        }
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    Spacer()
-                                    Button("Kopyala") { ItemActions.copy(string: item.ocrText) }
-                                        .buttonStyle(.plain)
-                                        .font(.system(size: 11, weight: .medium))
-                                }
-                                .foregroundStyle(.secondary)
-                                if showText {
-                                    Text(item.ocrText)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                        .textSelection(.enabled)
-                                        .lineLimit(12)
-                                }
-                            }
+                        .buttonStyle(.pressable)
+                        .hoverLift(scale: 1.25)
+                        .help("\(name): bu renkteki kayıtları ara")
+                        .accessibilityLabel("\(name) renkli kayıtları ara")
+                    }
+                    Spacer(minLength: 8)
+                    if item.kind != .note, note.isEmpty, !addingNote {
+                        QuietButton(symbol: "square.and.pencil", help: "Not ekle") {
+                            addingNote = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { noteFocused = true }
+                        }
+                    }
+                    if !item.ocrText.isEmpty {
+                        QuietButton(symbol: copiedText ? "checkmark" : "text.viewfinder",
+                                    help: "Görseldeki yazıyı kopyala: “\(item.ocrText.prefix(80))”") {
+                            ItemActions.copy(string: item.ocrText)
+                            copiedText = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedText = false }
                         }
                     }
                 }
+                .padding(.top, 2)
             }
             .padding(20)
         }
@@ -324,25 +314,25 @@ struct DetailView: View {
         return [item.host, date].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Two buttons at most. Everything else (Finder, delete, copy variants) is in the … menu at the top.
     @ViewBuilder
     private var actions: some View {
         let link = item.url.flatMap(URL.init(string:))
         let file = store.fileURL(item)
-        FlowLayout(spacing: 8) {
+        HStack(spacing: 8) {
             if let link {
                 ActionButton(title: "Aç", symbol: "arrow.up.right", primary: true) { NSWorkspace.shared.open(link) }
-                ActionButton(title: "Linki kopyala", symbol: "link") { ItemActions.copy(string: link.absoluteString) }
-            }
-            if let file {
-                if link == nil {
-                    ActionButton(title: "Kopyala", symbol: "doc.on.doc", primary: true) {
-                        ItemActions.copy(file: file, asImage: item.kind == .image)
-                    }
-                    ActionButton(title: "Aç", symbol: "arrow.up.right") { NSWorkspace.shared.open(file) }
+                if let file, item.kind == .image {
+                    ActionButton(title: "Görseli kopyala", symbol: "doc.on.doc") { ItemActions.copy(file: file, asImage: true) }
+                } else {
+                    ActionButton(title: "Linki kopyala", symbol: "link") { ItemActions.copy(string: link.absoluteString) }
                 }
-                ActionButton(title: "Finder'da göster", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
-            }
-            if item.kind == .note {
+            } else if let file {
+                ActionButton(title: "Kopyala", symbol: "doc.on.doc", primary: true) {
+                    ItemActions.copy(file: file, asImage: item.kind == .image)
+                }
+                ActionButton(title: "Aç", symbol: "arrow.up.right") { NSWorkspace.shared.open(file) }
+            } else if item.kind == .note {
                 ActionButton(title: "Notu kopyala", symbol: "doc.on.doc", primary: true) { ItemActions.copy(string: item.note) }
             }
         }
@@ -460,6 +450,30 @@ private struct KeywordChip: View {
         .onHover { hover = $0 }
         .animation(Motion.spring, value: hover)
         .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+}
+
+/// A small icon-only button for the things at the foot of the panel.
+private struct QuietButton: View {
+    let symbol: String
+    let help: String
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hover ? .primary : .secondary)
+                .frame(width: 28, height: 26)
+                .background(Capsule().fill(Color.white.opacity(hover ? 0.12 : 0.06)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .onHover { hover = $0 }
+        .animation(Motion.hover, value: hover)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
