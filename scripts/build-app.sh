@@ -4,14 +4,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-swift build -c release
+# MARKX_BIN: use a binary built some other way (scripts/package.sh builds one for both Apple Silicon and Intel).
+BIN="${MARKX_BIN:-}"
+if [ -z "$BIN" ]; then
+  swift build -c release
+  BIN=.build/release/BookmarkX
+fi
 
 APP=build/MarkX.app
 rm -rf "$APP" build/BookmarkX.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/BookmarkX "$APP/Contents/MacOS/MarkX"
+cp "$BIN" "$APP/Contents/MacOS/MarkX"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/MarkX.icns Resources/markx-wordmark-white.svg Resources/markx-menubar.svg "$APP/Contents/Resources/"
+# The browser extension rides along, so a downloaded app has everything.
+cp -R Extension "$APP/Contents/Resources/Extension"
 codesign --force --sign - "$APP" >/dev/null 2>&1
 
 echo "$APP"
