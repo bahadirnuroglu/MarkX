@@ -4,7 +4,14 @@ import SwiftUI
 /// The first thing a new install shows: a short film, drawn live, of what MarkX is for.
 /// Everything is a function of the seconds since it began, so it plays the same every time.
 struct IntroView: View {
+    /// Where in the story to begin (seconds). The launch film hands over mid-way, after its own logo.
+    var startAt = 0.0
+    /// Hold on one moment and do nothing else: used to draw the frame the launch wave uncovers.
+    var heldAt: Double?
     let onFinish: () -> Void
+
+    /// The moment the launch film's wave uncovers: the cards have arrived and the first line is up.
+    static let handover = 6.0
 
     static let seenKey = "intro.seen"
     static let show = Notification.Name("markx.intro.show")
@@ -12,10 +19,11 @@ struct IntroView: View {
     @State private var start = Date()
     @State private var keyMonitor: Any?
     /// Debug: `--intro-at <seconds>` holds the film on one moment.
-    private let frozen: Double? = {
+    private static let debugHold: Double? = {
         guard let i = CommandLine.arguments.firstIndex(of: "--intro-at") else { return nil }
         return CommandLine.arguments.dropFirst(i + 1).first.flatMap(Double.init)
     }()
+    private var frozen: Double? { heldAt ?? Self.debugHold }
 
     var body: some View {
         TimelineView(.animation(paused: frozen != nil)) { context in
@@ -54,7 +62,8 @@ struct IntroView: View {
         }
         .ignoresSafeArea()
         .onAppear {
-            start = Date()
+            start = Date().addingTimeInterval(-startAt)
+            guard heldAt == nil else { return }
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 // Esc skips; Return starts once the button is there. Nothing else reaches the library behind.
                 // (The floating bar is its own panel and keeps working.)

@@ -19,6 +19,8 @@ struct MainView: View {
     @StateObject private var bar = BarModel(floating: false)
     @State private var selectedID: Item.ID?
     /// The opening film: once on a new install, and again from the menu.
+    /// The launch film (and its wave) has played; the introduction itself is on.
+    @State private var filmDone = LaunchFilm.movie == nil || CommandLine.arguments.contains("--intro-at")
     @State private var showIntro = !UserDefaults.standard.bool(forKey: IntroView.seenKey)
         || CommandLine.arguments.contains("--intro") || CommandLine.arguments.contains("--intro-at")
     /// Which way the viewer last stepped (-1 back, 1 forward, 0 just opened), so the next item comes in from that side.
@@ -99,16 +101,32 @@ struct MainView: View {
         )
         .overlay {
             if showIntro {
-                IntroView {
-                    UserDefaults.standard.set(true, forKey: IntroView.seenKey)
-                    withAnimation(.easeInOut(duration: 0.7)) { showIntro = false }
-                    bar.focusTick += 1
+                ZStack {
+                    if filmDone {
+                        // Picks up exactly on the frame the wave uncovered.
+                        IntroView(startAt: LaunchFilm.movie == nil ? 0 : IntroView.handover) {
+                            UserDefaults.standard.set(true, forKey: IntroView.seenKey)
+                            withAnimation(.easeInOut(duration: 0.7)) { showIntro = false }
+                            bar.focusTick += 1
+                        }
+                    } else {
+                        LaunchFilm(reveal: { size, scale in
+                            let renderer = ImageRenderer(content:
+                                IntroView(heldAt: IntroView.handover, onFinish: {})
+                                    .frame(width: size.width, height: size.height)
+                                    .environment(\.colorScheme, .dark))
+                            renderer.scale = scale
+                            return renderer.cgImage
+                        }, onDone: { filmDone = true })
+                        .ignoresSafeArea()
+                    }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.06)))
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: IntroView.show)) { _ in
             selectedID = nil
+            filmDone = LaunchFilm.movie == nil
             withAnimation(.easeInOut(duration: 0.4)) { showIntro = true }
         }
         // Dropped anywhere on the window, things queue up in the bar and wait for keywords.
