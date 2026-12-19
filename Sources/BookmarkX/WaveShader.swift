@@ -2,8 +2,8 @@ import Foundation
 
 /// The ripple from the logo film, carried on past the logo. The film keeps playing as it is and the
 /// X stays its own size; this draws only what the film stops short of: the rim of its lens running
-/// on outward as a wave, with rings of the same dark glass in its wake and the same blue glints
-/// on the diagonals, until it has left the window.
+/// on outward as a wave: a soft sheet of the same dark glass, rippling, with the same blue glints
+/// on the diagonals, until it has left the window. No outlines anywhere.
 enum WaveShader {
     static let source = """
     #include <metal_stdlib>
@@ -32,29 +32,29 @@ enum WaveShader {
         float2 n = r > 0.0001 ? film / r : float2(0.0);
         float behind = u.front - r;                      // > 0 inside the wave, < 0 ahead of it
 
-        // The leading edge: the lens's fine bright line, and its soft halo just ahead.
-        float lineWidth = 2.2 + 0.004 * u.front;
-        float line = exp(-(behind * behind) / (2.0 * lineWidth * lineWidth));
-        float halo = behind < 0.0 ? exp(behind / (12.0 + 0.05 * u.front)) : exp(-behind / 5.0);
-        float3 color = float3(0.60, 0.69, 0.86) * line * 0.75 + float3(0.10, 0.14, 0.26) * halo * 0.9;
+        // No outline. The wave is the lens's glass itself, still spreading: a filled, dark blue-grey
+        // sheet with a soft leading edge, swelling and sinking in broad slow ripples like the inside
+        // of the film's lens. Nothing in it is thin enough to read as a line.
+        float softness = 34.0 + 0.05 * u.front;
+        float sheet = smoothstep(-softness * 0.5, softness, behind);
+        float spacing = 105.0 + 0.13 * u.front;
+        float ripple = 0.5 + 0.5 * sin(6.2831853 * behind / spacing - u.phase);
+        float body = sheet * (0.40 + 0.60 * ripple * ripple);
+        // Fullest just behind the edge, thinning toward the middle where it has already passed.
+        float reach = 240.0 + 0.55 * u.front;
+        body *= 0.35 + 0.65 * exp(-max(0.0, behind) / reach);
+        float3 color = float3(0.165, 0.176, 0.216) * body;
+        // The edge catches a little light, broad and soft, and glows faintly ahead of itself.
+        float crest = exp(-pow((behind - softness * 0.6) / (softness * 0.9), 2.0));
+        color += float3(0.10, 0.13, 0.20) * crest;
+        color += float3(0.05, 0.07, 0.14) * exp(-max(0.0, -behind) / (26.0 + 0.06 * u.front)) * (1.0 - sheet);
 
-        // In its wake: rings of the lens's dark glass, each fainter than the last.
-        if (behind > 0.0) {
-            float spacing = 58.0 + 0.085 * u.front;
-            float reach = 150.0 + 0.42 * u.front;
-            float ring = 0.5 + 0.5 * cos(6.2831853 * behind / spacing);
-            float swell = pow(ring, 1.6) * exp(-behind / reach);
-            color += float3(0.150, 0.158, 0.190) * swell;
-            // A glassy catch of light on the inner side of each ring.
-            float catchLight = pow(max(0.0, cos(6.2831853 * behind / spacing - 0.9)), 14.0) * exp(-behind / (reach * 0.7));
-            color += float3(0.30, 0.36, 0.48) * catchLight * 0.35;
-        }
-
-        // The glints: cyan at the edge, deep blue just outside it, only where the arms of the X point.
-        float diagonal = 1.0 - smoothstep(0.10, 0.46, abs(abs(n.x) - abs(n.y)));
-        float cyan = exp(-pow((behind - 4.0) / (9.0 + 0.012 * u.front), 2.0));
-        float blue = exp(-pow((behind + 14.0) / (17.0 + 0.02 * u.front), 2.0));
-        color += (float3(0.28, 0.98, 1.0) * cyan + float3(0.02, 0.22, 1.0) * blue) * diagonal * u.glint;
+        // The glints: soft blots of cyan at the edge and deep blue just outside it, only where the
+        // arms of the X point, the way the film leaves them.
+        float diagonal = 1.0 - smoothstep(0.08, 0.50, abs(abs(n.x) - abs(n.y)));
+        float cyan = exp(-pow((behind - 10.0) / (16.0 + 0.022 * u.front), 2.0));
+        float blue = exp(-pow((behind + 16.0) / (26.0 + 0.03 * u.front), 2.0));
+        color += (float3(0.28, 0.98, 1.0) * cyan * 0.9 + float3(0.02, 0.22, 1.0) * blue) * diagonal * u.glint;
 
         // Leave the film's own picture alone, and fade the whole thing as it travels.
         float clear = smoothstep(u.keep, u.keep + 26.0, r);
@@ -92,7 +92,7 @@ enum WaveShader {
         u.glint = Float(min(1, x / 0.04) * pow(1 - min(1, x / 0.7), 1.3))
         // The film's lens fills the middle until about two seconds in; after that only the X is there.
         u.keep = Float(t < 1.98 ? 205 : 205 - 95 * min(1, (t - 1.98) / 0.25))
-        u.phase = Float(tau * 9)
+        u.phase = Float(tau * 7)
         return u
     }
 }
