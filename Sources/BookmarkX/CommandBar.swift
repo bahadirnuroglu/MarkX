@@ -118,7 +118,7 @@ final class BarModel: ObservableObject {
             if boards.isEmpty {
                 // Secret board, wrong address or no connection: keep the link itself so nothing is lost.
                 self.pending.append(Pending(capture: .url(link)))
-                self.warning = "Pano okunamadı (gizli olabilir). Link olarak eklenecek."
+                self.warning = "Pinterest panosu okunamadı (gizli olabilir). Link olarak eklenecek."
                 return
             }
             for board in boards where !self.pending.contains(where: { $0.folderName == board.name }) {
@@ -360,7 +360,7 @@ struct CommandBarView: View {
         } else if model.fetching {
             pill {
                 ProgressView().controlSize(.small)
-                Text("Pano okunuyor…").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Text("Pinterest panosu okunuyor…").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
             }
         } else if let warning = model.warning {
             pill {
@@ -385,7 +385,7 @@ struct CommandBarView: View {
                 }
                 if !suggestions.isEmpty {
                     Rectangle().fill(.primary.opacity(0.2)).frame(width: 1, height: 14)
-                    Text("Kelime öner").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary).fixedSize()
+                    Text("Öneri").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary).fixedSize()
                 }
                 // Word ideas: round badges with a plus; one click adds the word.
                 ForEach(suggestions, id: \.self) { word in
@@ -418,7 +418,7 @@ struct CommandBarView: View {
     /// Short when there are chips to show beside it.
     private var addHint: String {
         let many = model.pending.count > 1
-        if model.boardsOnly { return many ? "↵ her pano kendi klasörüne" : "↵ kaydet" }
+        if model.boardsOnly { return many ? "↵ her biri kendi klasörüne" : "↵ kaydet" }
         if !suggestions.isEmpty { return many ? "↵ hepsini kaydet" : "↵ kaydet" }
         return many ? "Kelimeler \(model.pending.count) kaydın hepsine yazılır · ↵ kaydet" : "Kelime yaz · ↵ kaydet"
     }
@@ -520,7 +520,7 @@ struct CommandBarView: View {
     }
 
     private var placeholder: String {
-        if model.boardsOnly { return "Enter'a bas ya da ek kelime yaz" }
+        if model.boardsOnly { return "↵ ile kaydet ya da ek kelime yaz" }
         if model.adding { return "Bunu hangi kelimelerle ararsın? Virgülle ayır" }
         return model.floating
             ? "Link yapıştır, görsel bırak ya da not yaz"

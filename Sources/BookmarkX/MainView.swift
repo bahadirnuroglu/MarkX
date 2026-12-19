@@ -325,7 +325,7 @@ struct MainView: View {
                 Segment(symbol: "globe", label: nil, help: "Küre görünümü", active: globeMode, space: modeSpace) { globeMode = true }
                 Segment(symbol: "square.grid.2x2", label: nil, help: "Izgara görünümü", active: !globeMode, space: modeSpace) { globeMode = false }
                 // The grid's own setting opens out of its button: slide for smaller or bigger cards.
-                if !globeMode {
+                if !globeMode, store.total > 0 {
                     ColumnSlider(columns: shownColumns, range: Self.columnRange) { next in
                         withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) { gridColumns = next }
                     }

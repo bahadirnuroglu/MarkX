@@ -76,7 +76,7 @@ struct MenuPanel: View {
 
     private var capture: some View {
         HStack(spacing: 8) {
-            CaptureTile(symbol: "square.and.pencil", title: "Yaz ya da bırak", shortcut: "\(shortcuts.display(.bar)) · link, not, görsel") {
+            CaptureTile(symbol: "square.and.pencil", title: "Yaz ya da bırak", shortcut: shortcuts.display(.bar)) {
                 close()
                 GlobalBar.shared.show()
             }
@@ -85,11 +85,11 @@ struct MenuPanel: View {
                 close()
                 GlobalBar.shared.show(adding: capture)
             })
-            CaptureTile(symbol: "doc.on.clipboard", title: "Panodakini kaydet", shortcut: clipboardTitle, dimmed: clipboard == nil) {
+            CaptureTile(symbol: "doc.on.clipboard", title: "Panoyu kaydet", shortcut: clipboardTitle, dimmed: clipboard == nil) {
                 close()
                 GlobalBar.shared.show(adding: Capture.fromPasteboard())
             }
-            CaptureTile(symbol: "camera.viewfinder", title: "Ekrandan bölge al", shortcut: shortcuts.display(.screenshot)) {
+            CaptureTile(symbol: "camera.viewfinder", title: "Bölge yakala", shortcut: shortcuts.display(.screenshot)) {
                 close()
                 Screenshot.capture()
             }
@@ -99,12 +99,12 @@ struct MenuPanel: View {
     /// Says what would be saved, so nobody has to guess what is on the clipboard.
     private var clipboardTitle: String {
         switch clipboard {
-        case .url(let url, _): return (url.host ?? "link") + " · \(shortcuts.display(.clipboard))"
-        case .image, .remoteImage: return "görsel · \(shortcuts.display(.clipboard))"
-        case .files(let urls): return urls.count > 1 ? "\(urls.count) dosya · \(shortcuts.display(.clipboard))" : "dosya · \(shortcuts.display(.clipboard))"
-        case .text: return "yazı · \(shortcuts.display(.clipboard))"
-        case .collection(let pins, _): return "\(pins.count) görsel · \(shortcuts.display(.clipboard))"
-        case nil: return "pano boş · \(shortcuts.display(.clipboard))"
+        case .url(let url, _): return "\(shortcuts.display(.clipboard)) · " + (url.host ?? "link")
+        case .image, .remoteImage: return "\(shortcuts.display(.clipboard)) · görsel"
+        case .files(let urls): return urls.count > 1 ? "\(shortcuts.display(.clipboard)) · \(urls.count) dosya" : "\(shortcuts.display(.clipboard)) · dosya"
+        case .text: return "\(shortcuts.display(.clipboard)) · metin"
+        case .collection(let pins, _): return "\(shortcuts.display(.clipboard)) · \(pins.count) görsel"
+        case nil: return "\(shortcuts.display(.clipboard)) · pano boş"
         }
     }
 
