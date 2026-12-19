@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The menu-bar panel. One job per row, in the order people need them:
-/// find something (type, Return), save something (three ways), reopen what was just saved.
+/// The menu-bar panel: find something without opening the library. Type, move with the arrows,
+/// Return opens, ⌘Return copies. Saving has its own shortcuts, so here it is one quiet row that
+/// only appears when the clipboard holds something worth keeping.
 struct MenuPanel: View {
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var shortcuts = Shortcuts.shared
@@ -11,6 +12,8 @@ struct MenuPanel: View {
     @State private var results: [Item] = []
     @State private var clipboard: Capture?
     @State private var copiedID: Item.ID?
+    /// The row the arrow keys are on.
+    @State private var cursor = 0
     @FocusState private var searching: Bool
 
     private var searchingNow: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -21,13 +24,18 @@ struct MenuPanel: View {
             if searchingNow {
                 list(title: results.isEmpty ? "Sonuç yok" : "\(results.count) sonuç", items: results)
             } else {
-                capture
+                if let clipboard, !alreadySaved(clipboard) { clipboardRow(clipboard) }
                 list(title: "Son eklenenler", items: results)
             }
             footer
         }
         .padding(14)
         .frame(width: 380)
+        // Drag an image, file or link onto the panel: it opens the bar with it queued.
+        .background(WindowDrop { capture in
+            close()
+            GlobalBar.shared.show(adding: capture)
+        })
         .preferredColorScheme(.dark)
         .onAppear(perform: prepare)
         // The panel's view is created once and reused, so start fresh every time it is shown.
@@ -47,9 +55,16 @@ struct MenuPanel: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 15))
                 .focused($searching)
-                .onSubmit { if let first = results.first, searchingNow { open(first) } }
-            if searchingNow {
-                Text("↵ aç").font(.system(size: 11, weight: .medium)).foregroundStyle(.tertiary)
+                .onSubmit { if results.indices.contains(cursor) { open(results[cursor]) } }
+                .onKeyPress(.downArrow) { cursor = min(results.count - 1, cursor + 1); return .handled }
+                .onKeyPress(.upArrow) { cursor = max(0, cursor - 1); return .handled }
+                .onKeyPress(.return, phases: .down) { press in
+                    guard press.modifiers.contains(.command), results.indices.contains(cursor) else { return .ignored }
+                    copy(results[cursor])
+                    return .handled
+                }
+            if !results.isEmpty {
+                Text("↵ aç  ⌘↵ kopyala").font(.system(size: 10, weight: .medium)).foregroundStyle(.tertiary).fixedSize()
             }
         }
         .padding(.horizontal, 14)
@@ -66,46 +81,59 @@ struct MenuPanel: View {
                 .foregroundStyle(.tertiary)
                 .padding(.leading, 4)
                 .padding(.bottom, 2)
-            ForEach(items) { item in
-                PanelRow(item: item, copied: copiedID == item.id, onOpen: { open(item) }, onCopy: { copy(item) })
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                PanelRow(item: item, copied: copiedID == item.id, current: index == cursor,
+                         onOpen: { open(item) }, onCopy: { copy(item) }, onHover: { cursor = index })
             }
         }
     }
 
     // MARK: Save
 
-    private var capture: some View {
-        HStack(spacing: 8) {
-            CaptureTile(symbol: "square.and.pencil", title: "Yaz ya da bırak", shortcut: shortcuts.display(.bar)) {
-                close()
-                GlobalBar.shared.show()
+    /// Only there when the clipboard has something not saved yet: one click (or the shortcut) keeps it.
+    private func clipboardRow(_ capture: Capture) -> some View {
+        Button {
+            close()
+            GlobalBar.shared.show(adding: capture)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.on.clipboard").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(width: 44)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Panodakini kaydet").font(.system(size: 13, weight: .semibold))
+                    Text(clipboardSummary(capture)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Text(shortcuts.display(.clipboard))
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .frame(height: 22)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
             }
-            // Drag an image, file or link onto the panel: it opens the bar with it queued.
-            .background(WindowDrop { capture in
-                close()
-                GlobalBar.shared.show(adding: capture)
-            })
-            CaptureTile(symbol: "doc.on.clipboard", title: "Panoyu kaydet", shortcut: clipboardTitle, dimmed: clipboard == nil) {
-                close()
-                GlobalBar.shared.show(adding: Capture.fromPasteboard())
-            }
-            CaptureTile(symbol: "camera.viewfinder", title: "Bölge yakala", shortcut: shortcuts.display(.screenshot)) {
-                close()
-                Screenshot.capture()
-            }
+            .padding(6)
+            .padding(.trailing, 4)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.pressable)
+        .hoverLift(scale: 1.01)
     }
 
     /// Says what would be saved, so nobody has to guess what is on the clipboard.
-    private var clipboardTitle: String {
-        switch clipboard {
-        case .url(let url, _): return "\(shortcuts.display(.clipboard)) · " + (url.host ?? "link")
-        case .image, .remoteImage: return "\(shortcuts.display(.clipboard)) · görsel"
-        case .files(let urls): return urls.count > 1 ? "\(shortcuts.display(.clipboard)) · \(urls.count) dosya" : "\(shortcuts.display(.clipboard)) · dosya"
-        case .text: return "\(shortcuts.display(.clipboard)) · metin"
-        case .collection(let pins, _): return "\(shortcuts.display(.clipboard)) · \(pins.count) görsel"
-        case nil: return "\(shortcuts.display(.clipboard)) · pano boş"
+    private func clipboardSummary(_ capture: Capture) -> String {
+        switch capture {
+        case .url(let url, _): return url.absoluteString.replacingOccurrences(of: "https://", with: "")
+        case .image, .remoteImage: return "Görsel"
+        case .files(let urls): return urls.count > 1 ? "\(urls.count) dosya" : (urls.first?.lastPathComponent ?? "Dosya")
+        case .text(let text): return text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Metin"
+        case .collection(let pins, _): return "\(pins.count) görsel"
         }
+    }
+
+    private func alreadySaved(_ capture: Capture) -> Bool {
+        if case .url(let url, _) = capture { return store.existingLink(url) != nil }
+        return false
     }
 
     // MARK: Footer
@@ -126,6 +154,9 @@ struct MenuPanel: View {
             Text("\(store.total) kayıt").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
             Spacer()
             Menu {
+                Button("Yeni Kayıt (\(shortcuts.display(.bar)))") { close(); GlobalBar.shared.show() }
+                Button("Ekrandan Bölge Al (\(shortcuts.display(.screenshot)))") { close(); Screenshot.capture() }
+                Divider()
                 Button("Kısayollar…") { close(); ShortcutsWindow.show() }
                 Divider()
                 Button("Paylaşılan Klasörü Aç…") { close(); Backup.openSharedWithPanel() }
@@ -157,7 +188,8 @@ struct MenuPanel: View {
     }
 
     private func refresh() {
-        results = store.search(query, limit: searchingNow ? 7 : 5)
+        results = store.search(query, limit: 7)
+        cursor = 0
     }
 
     /// Links go straight to the browser; everything else opens in the library viewer.
@@ -210,8 +242,10 @@ struct MenuPanel: View {
 private struct PanelRow: View {
     let item: Item
     let copied: Bool
+    var current = false
     let onOpen: () -> Void
     let onCopy: () -> Void
+    var onHover: () -> Void = {}
     @State private var hover = false
 
     var body: some View {
@@ -236,11 +270,12 @@ private struct PanelRow: View {
             }
         }
         .padding(6)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(hover ? 0.09 : 0)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(current ? 0.1 : 0)))
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
-        .onHover { hover = $0 }
+        .onHover { hover = $0; if $0 { onHover() } }
         .animation(Motion.hover, value: hover)
+        .animation(Motion.hover, value: current)
     }
 
     @ViewBuilder
@@ -256,39 +291,10 @@ private struct PanelRow: View {
     }
 
     private var meta: String {
-        var parts = [item.kind.singular]
-        if let host = item.host { parts.append(host) }
+        // The thumbnail already says what kind of thing it is; the line says where from and how it is found.
+        var parts: [String] = []
+        if let host = item.host { parts.append(host) } else { parts.append(item.kind.singular) }
         if !item.keywords.isEmpty, !item.title.isEmpty { parts.append(Keywords.join(item.keywords)) }
         return parts.joined(separator: " · ")
-    }
-}
-
-private struct CaptureTile: View {
-    let symbol: String
-    let title: String
-    let shortcut: String
-    var dimmed = false
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 15, weight: .medium))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                    Text(shortcut).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(11)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(hover ? 0.13 : 0.07)))
-            .contentShape(Rectangle())
-            .opacity(dimmed ? 0.45 : 1)
-        }
-        .buttonStyle(.pressable)
-        .disabled(dimmed)
-        .onHover { hover = $0 }
-        .animation(Motion.hover, value: hover)
     }
 }
