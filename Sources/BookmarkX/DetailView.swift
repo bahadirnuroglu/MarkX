@@ -18,14 +18,12 @@ struct DetailView: View {
     @State private var newKeyword = ""
     @State private var note = ""
     @State private var copiedText = false
-    /// The note field is shown because "add a note" was pressed, though it is still empty.
-    @State private var addingNote = false
+    @State private var showText = false
     @State private var keywordHint = false
     @State private var keyMonitor: Any?
     /// Drives the arrival: the picture glides in from the side it was stepped from.
     @State private var settled = false
     @FocusState private var keywordFocused: Bool
-    @FocusState private var noteFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -177,130 +175,148 @@ struct DetailView: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    // The note shows once there is one; until then it is a quiet link further down.
-                    if item.kind != .note, !note.isEmpty || addingNote {
-                        TextField("Neden kaydettin?", text: $note, axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1...8)
-                            .padding(.top, 4)
-                            .focused($noteFocused)
-                            .onSubmit(commit)
-                    }
                 }
 
                 actions
 
                 Divider().opacity(0.5)
 
-                // 2. How it will be found: keywords and folders together, one line to add to.
-                VStack(alignment: .leading, spacing: 10) {
-                    if keywordHint {
-                        Text("En az bir anahtar kelime kalmalı")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
-                    }
-                    FlowLayout(spacing: 6) {
-                        ForEach(keywords, id: \.self) { word in
-                            KeywordChip(word: word) {
-                                // At least one keyword always stays: it is how the item is found.
-                                guard keywords.count > 1 else { keywordHint = true; return }
-                                keywords.removeAll { $0 == word }
-                                commit()
+                // 2. Everything else is a labelled row: the name on the left says what the right side is.
+                VStack(alignment: .leading, spacing: 16) {
+                    row("Kelimeler") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            FlowLayout(spacing: 6) {
+                                ForEach(keywords, id: \.self) { word in
+                                    KeywordChip(word: word) {
+                                        // At least one keyword always stays: it is how the item is found.
+                                        guard keywords.count > 1 else { keywordHint = true; return }
+                                        keywords.removeAll { $0 == word }
+                                        commit()
+                                    }
+                                }
+                                TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : "+ ekle", text: $newKeyword)
+                                    .textFieldStyle(.plain)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .frame(minWidth: keywords.isEmpty ? 170 : 60, maxWidth: 170)
+                                    .frame(height: 28)
+                                    .focused($keywordFocused)
+                                    .onSubmit { addKeyword(); keywordFocused = true }
+                                    .onChange(of: newKeyword) { _, value in
+                                        if value.contains(",") { addKeyword() }
+                                    }
+                                    .onKeyPress(.tab) {
+                                        guard !newKeyword.isEmpty, let first = keywordSuggestions.first else { return .ignored }
+                                        newKeyword = first
+                                        addKeyword()
+                                        return .handled
+                                    }
+                            }
+                            .animation(Motion.spring, value: keywords)
+                            if keywordHint {
+                                Text("En az bir kelime kalmalı; kayıt onunla bulunuyor.")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
+                            }
+                            // Suggestions only while you are adding a word; otherwise they are noise.
+                            let shown = keywordFocused ? Array(keywordSuggestions.prefix(6)) : []
+                            if !shown.isEmpty {
+                                FlowLayout(spacing: 4) {
+                                    ForEach(shown, id: \.self) { word in
+                                        Button {
+                                            newKeyword = word
+                                            addKeyword()
+                                            keywordFocused = true
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "plus").font(.system(size: 8, weight: .bold))
+                                                Text(word).font(.system(size: 12))
+                                            }
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 8)
+                                            .frame(height: 22)
+                                            .background(Capsule().fill(Color.white.opacity(0.06)))
+                                            .contentShape(Capsule())
+                                        }
+                                        .buttonStyle(.pressable)
+                                        .hoverLift()
+                                        .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                                        .help("“\(word)” kelimesini ekle")
+                                    }
+                                }
+                                .transition(.opacity)
                             }
                         }
+                        .animation(Motion.spring, value: keywordFocused)
+                    }
+
+                    row("Klasör") {
                         FolderMenu(selection: Binding(
                             get: { Set(item.folderIDs) },
                             set: { chosen in
                                 let before = Set(item.folderIDs)
                                 for id in chosen.subtracting(before) { store.setFolder(id, contains: true, for: [item.id]) }
                                 for id in before.subtracting(chosen) { store.setFolder(id, contains: false, for: [item.id]) }
-                            }))
+                            }), emptyLabel: "Klasöre ekle")
                             .frame(height: 28)
-                        TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : "+ kelime", text: $newKeyword)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 13, weight: .medium))
-                            .frame(minWidth: keywords.isEmpty ? 190 : 76, maxWidth: 190)
-                            .frame(height: 28)
-                            .focused($keywordFocused)
-                            .onSubmit { addKeyword(); keywordFocused = true }
-                            .onChange(of: newKeyword) { _, value in
-                                if value.contains(",") { addKeyword() }
-                            }
-                            .onKeyPress(.tab) {
-                                guard !newKeyword.isEmpty, let first = keywordSuggestions.first else { return .ignored }
-                                newKeyword = first
-                                addKeyword()
-                                return .handled
-                            }
                     }
-                    .animation(Motion.spring, value: keywords)
-                    // Suggestions only while you are adding a word; otherwise they are noise.
-                    let shown = keywordFocused ? Array(keywordSuggestions.prefix(6)) : []
-                    if !shown.isEmpty {
-                        FlowLayout(spacing: 4) {
-                            ForEach(shown, id: \.self) { word in
-                                Button {
-                                    newKeyword = word
-                                    addKeyword()
-                                    keywordFocused = true
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Image(systemName: "plus").font(.system(size: 8, weight: .bold))
-                                        Text(word).font(.system(size: 12))
-                                    }
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 8)
-                                    .frame(height: 22)
-                                    .background(Capsule().fill(Color.white.opacity(0.06)))
-                                    .contentShape(Capsule())
-                                }
-                                .buttonStyle(.pressable)
-                                .hoverLift()
-                                .transition(.opacity.combined(with: .scale(scale: 0.8)))
-                                .help("“\(word)” kelimesini ekle")
-                            }
-                        }
-                        .transition(.opacity)
-                    }
-                }
-                .animation(Motion.spring, value: keywordFocused)
 
-                // 3. One thin line for the rest: colours to search by, the text in the image, a note.
-                HStack(spacing: 7) {
-                    ForEach(Keywords.parse(item.colors), id: \.self) { name in
-                        Button {
-                            onClose()
-                            store.searchRequest = name
-                        } label: {
-                            Circle().fill(ColorNames.swatch(name) ?? .gray)
-                                .overlay(Circle().strokeBorder(Color.white.opacity(0.3)))
-                                .frame(width: 14, height: 14)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.pressable)
-                        .hoverLift(scale: 1.25)
-                        .help("\(name): bu renkteki kayıtları ara")
-                        .accessibilityLabel("\(name) renkli kayıtları ara")
-                    }
-                    Spacer(minLength: 8)
-                    if item.kind != .note, note.isEmpty, !addingNote {
-                        QuietButton(symbol: "square.and.pencil", help: "Not ekle") {
-                            addingNote = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { noteFocused = true }
+                    if item.kind != .note {
+                        row("Not") {
+                            TextField("Neden kaydettin?", text: $note, axis: .vertical)
+                                .textFieldStyle(.plain)
+                                .font(.system(size: 13))
+                                .lineLimit(1...8)
+                                .frame(minHeight: 28)
+                                .onSubmit(commit)
                         }
                     }
+
+                    if !item.colors.isEmpty {
+                        row("Renkler") {
+                            HStack(spacing: 7) {
+                                ForEach(Keywords.parse(item.colors), id: \.self) { name in
+                                    Button {
+                                        onClose()
+                                        store.searchRequest = name
+                                    } label: {
+                                        Circle().fill(ColorNames.swatch(name) ?? .gray)
+                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.3)))
+                                            .frame(width: 16, height: 16)
+                                            .contentShape(Circle())
+                                    }
+                                    .buttonStyle(.pressable)
+                                    .hoverLift(scale: 1.25)
+                                    .help("\(name.prefix(1).uppercased() + name.dropFirst()): bu renkteki kayıtları ara")
+                                    .accessibilityLabel("\(name) renkli kayıtları ara")
+                                }
+                            }
+                            .frame(height: 28)
+                        }
+                    }
+
                     if !item.ocrText.isEmpty {
-                        QuietButton(symbol: copiedText ? "checkmark" : "text.viewfinder",
-                                    help: "Görseldeki yazıyı kopyala: “\(item.ocrText.prefix(80))”") {
-                            ItemActions.copy(string: item.ocrText)
-                            copiedText = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedText = false }
+                        row("Yazı") {
+                            HStack(alignment: .top, spacing: 8) {
+                                // What was read in the image. Two lines until you ask for all of it.
+                                Text(item.ocrText)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(showText ? 14 : 2)
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.top, 6)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { withAnimation(Motion.spring) { showText.toggle() } }
+                                    .help(showText ? "Kısalt" : "Tamamını göster")
+                                QuietButton(symbol: copiedText ? "checkmark" : "doc.on.doc", help: "Yazıyı kopyala") {
+                                    ItemActions.copy(string: item.ocrText)
+                                    copiedText = true
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copiedText = false }
+                                }
+                            }
                         }
                     }
                 }
-                .padding(.top, 2)
             }
             .padding(20)
         }
@@ -335,6 +351,17 @@ struct DetailView: View {
             } else if item.kind == .note {
                 ActionButton(title: "Notu kopyala", symbol: "doc.on.doc", primary: true) { ItemActions.copy(string: item.note) }
             }
+        }
+    }
+
+    /// One line of the panel: a short name on the left, the thing itself on the right.
+    private func row(_ name: String, @ViewBuilder _ content: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(name)
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+                .frame(width: 62, height: 28, alignment: .leading)
+            content().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

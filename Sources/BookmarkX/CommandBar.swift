@@ -628,6 +628,8 @@ private struct PendingRow: View {
 /// Pick the folders something goes into. Optional; nothing selected is fine.
 struct FolderMenu: View {
     @Binding var selection: Set<String>
+    /// What the tag says while nothing is chosen.
+    var emptyLabel = "Klasör"
     @ObservedObject private var store = LibraryStore.shared
 
     var body: some View {
@@ -655,7 +657,7 @@ struct FolderMenu: View {
 
     private var label: String {
         let names = store.folders.filter { selection.contains($0.id) }.map(\.name)
-        if names.isEmpty { return "Klasör" }
+        if names.isEmpty { return emptyLabel }
         return names.count == 1 ? names[0] : "\(names.count) klasör"
     }
 }
