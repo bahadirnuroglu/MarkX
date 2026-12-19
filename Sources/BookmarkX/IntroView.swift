@@ -66,23 +66,36 @@ struct IntroView: View {
 
                     // One screen at a time: the words, then the thing itself.
                     VStack(spacing: 0) {
-                        Text(pages[step].title)
-                            .font(.system(size: 52 * fit, weight: .semibold))
-                            .kerning(-1.4)
-                            .foregroundStyle(.white)
-                        Text(pages[step].line)
-                            .font(.system(size: 17 * fit))
-                            .foregroundStyle(.white.opacity(0.55))
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 14 * fit)
                         TimelineView(.animation(paused: Self.debugHold != nil)) { context in
                             let t = Self.debugHold ?? context.date.timeIntervalSince(began)
-                            demo(step, t)
-                                .frame(width: 640, height: 290)
-                                .scaleEffect(fit)
-                                .frame(width: 640 * fit, height: 290 * fit)
+                            VStack(spacing: 0) {
+                                // The line arrives a word at a time, each out of a blur.
+                                HStack(spacing: 13 * fit) {
+                                    let words = pages[step].title.split(separator: " ").map(String.init)
+                                    ForEach(words.indices, id: \.self) { index in
+                                        let shown = Self.debugHold != nil ? 1 : Self.ramp(t, 0.05 + Double(index) * 0.11, 0.6 + Double(index) * 0.11)
+                                        Text(words[index])
+                                            .font(.system(size: 54 * fit, weight: .semibold))
+                                            .kerning(-1.5)
+                                            .foregroundStyle(.white)
+                                            .opacity(shown)
+                                            .blur(radius: (1 - shown) * 12)
+                                            .offset(y: (1 - shown) * 16)
+                                    }
+                                }
+                                Text(pages[step].line)
+                                    .font(.system(size: 17 * fit))
+                                    .foregroundStyle(.white.opacity(0.55))
+                                    .multilineTextAlignment(.center)
+                                    .padding(.top, 12 * fit)
+                                    .opacity(Self.debugHold != nil ? 1 : Self.ramp(t, 0.45, 1.0))
+                                demo(step, t)
+                                    .frame(width: 820, height: 380)
+                                    .scaleEffect(fit)
+                                    .frame(width: 820 * fit, height: 380 * fit)
+                                    .padding(.top, 6 * fit)
+                            }
                         }
-                        .padding(.top, 34 * fit)
                     }
                     .id(step)
                     .transition(.asymmetric(
@@ -191,19 +204,30 @@ struct IntroView: View {
     @ViewBuilder
     private func demo(_ step: Int, _ time: Double) -> some View {
         switch step {
-        case 0: save(time.truncatingRemainder(dividingBy: 5.4))
-        case 1: find(time.truncatingRemainder(dividingBy: 6.0))
-        default: anywhere(time.truncatingRemainder(dividingBy: 5.2))
+        case 0: save(time.truncatingRemainder(dividingBy: 7.4))
+        case 1: find(time.truncatingRemainder(dividingBy: 7.6))
+        default: anywhere(time.truncatingRemainder(dividingBy: 7.0))
         }
     }
 
-    /// The bar every demo is built around: the app's own, in miniature.
+    /// The film's light: the cyan and blue of its ripple, as a soft pool under whatever is on stage.
+    private func glow(_ strength: Double, width: CGFloat = 520, height: CGFloat = 150) -> some View {
+        ZStack {
+            Ellipse().fill(Color(red: 0.05, green: 0.30, blue: 1.0)).frame(width: width, height: height).blur(radius: 70)
+            Ellipse().fill(Color(red: 0.25, green: 0.95, blue: 1.0)).frame(width: width * 0.5, height: height * 0.4).blur(radius: 44)
+        }
+        .opacity(strength)
+        .blendMode(.plusLighter)
+        .allowsHitTesting(false)
+    }
+
+    /// The bar every scene is built around: the app's own, with the light of what it holds under it.
     private func bar(symbol: String, text: String, placeholder: String, caret: Bool, lit: Double = 0,
                      @ViewBuilder leading: () -> some View = { EmptyView() },
                      @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return HStack(spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.6)).frame(width: 22)
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.65)).frame(width: 22)
             leading()
             ZStack(alignment: .leading) {
                 Text(placeholder).foregroundStyle(.white.opacity(text.isEmpty ? 0.32 : 0))
@@ -217,126 +241,387 @@ struct IntroView: View {
             Spacer(minLength: 0)
             trailing()
         }
-        .padding(.horizontal, 20)
-        .frame(width: 520, height: 60)
-        .background(shape.fill(Color(white: 0.11)))
-        .overlay(shape.strokeBorder(Color.white.opacity(0.12 + 0.6 * lit), lineWidth: 1 + lit))
-        .shadow(color: .black.opacity(0.6), radius: 30, y: 16)
-    }
-
-    /// A saved thing: a card with a picture in it, as far as the eye needs.
-    private func card(_ colors: [Color], symbol: String = "photo", width: CGFloat = 170, height: CGFloat = 120) -> some View {
-        let shape = RoundedRectangle(cornerRadius: width * 0.11, style: .continuous)
-        return shape
-            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(Image(systemName: symbol).font(.system(size: width * 0.17, weight: .medium)).foregroundStyle(.white.opacity(0.85)))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.18)))
-            .frame(width: width, height: height)
+        .padding(.horizontal, 22)
+        .frame(width: 540, height: 62)
+        .background(
+            shape.fill(LinearGradient(colors: [Color(white: 0.17), Color(white: 0.09)], startPoint: .top, endPoint: .bottom))
+        )
+        // A lit top edge, like glass catching the room.
+        .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.32 + 0.5 * lit), Color.white.opacity(0.05 + 0.4 * lit)],
+                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1 + lit))
+        .shadow(color: Color(red: 0.1, green: 0.5, blue: 1).opacity(0.5 * lit), radius: 30)
+        .shadow(color: .black.opacity(0.7), radius: 34, y: 20)
     }
 
     private func keycap(_ glyph: String, size: CGFloat = 26, pressed: Double = 0) -> some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
         return Text(glyph)
-            .font(.system(size: size * 0.5, weight: .semibold))
-            .foregroundStyle(.white.opacity(0.75 + 0.25 * pressed))
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.8 + 0.2 * pressed))
             .frame(width: size, height: size)
-            .background(shape.fill(Color.white.opacity(0.10 + 0.22 * pressed)))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.16 + 0.4 * pressed)))
-            .scaleEffect(1 - 0.08 * pressed)
+            .background(shape.fill(LinearGradient(colors: [Color(white: 0.24 + 0.2 * pressed), Color(white: 0.11 + 0.14 * pressed)],
+                                                  startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.4), Color.white.opacity(0.06)],
+                                                       startPoint: .top, endPoint: .bottom)))
+            // A key has depth: it sits up off the desk and goes down when pressed.
+            .shadow(color: .black.opacity(0.8), radius: 0, y: size * 0.07 * (1 - pressed))
+            .offset(y: size * 0.05 * pressed)
+            .shadow(color: Color(red: 0.2, green: 0.7, blue: 1).opacity(0.55 * pressed), radius: size * 0.3)
     }
 
-    /// 1. Something is dropped into the bar, a word is typed, Return: saved.
+    /// 1. Things arrive from all sides, gather, and go into the bar; a word, Return, saved.
     private func save(_ t: Double) -> some View {
-        let drop = Self.ramp(t, 0.5, 1.45)
-        let landed = Self.ramp(t, 1.35, 1.6)
-        let words = Self.typed("landing, ilham", t, from: 1.9, to: 3.0)
-        let enter = Self.window(t, 3.25, 3.75, fade: 0.14)
-        let saved = Self.ramp(t, 3.6, 3.85)
-        let out = 1 - Self.ramp(t, 4.9, 5.3)
+        // where each card comes from, where it rests in the fan, and its tilt there
+        let poses: [(from: CGSize, at: CGSize, turn: Double)] = [
+            (CGSize(width: -520, height: -160), CGSize(width: -206, height: -66), -13),
+            (CGSize(width: 540, height: -120), CGSize(width: 206, height: -62), 12),
+            (CGSize(width: -420, height: 240), CGSize(width: -104, height: -84), -6),
+            (CGSize(width: 440, height: 260), CGSize(width: 106, height: -82), 6),
+            (CGSize(width: 0, height: -330), CGSize(width: 0, height: -92), 0),
+        ]
+        let kinds: [MiniCard.Kind] = [.palette, .type, .site, .photo, .poster]
+        let words = Self.typed("landing, ilham", t, from: 3.6, to: 4.5)
+        let enter = Self.window(t, 4.75, 5.2, fade: 0.14)
+        let saved = Self.ramp(t, 5.1, 5.35)
+        let gathered = Self.ramp(t, 2.5, 3.4)
+        let out = 1 - Self.ramp(t, 6.8, 7.3)
         return ZStack {
+            glow(0.20 + 0.5 * Self.window(t, 2.6, 5.9, fade: 0.6)).offset(y: 120)
             bar(symbol: saved > 0.5 ? "checkmark.circle.fill" : "tag",
-                text: saved > 0.5 ? "Kaydedildi" : words,
-                placeholder: landed > 0.5 ? "Hangi kelimeyle ararsın?" : "Link yapıştır, görsel bırak",
-                caret: landed > 0.5 && saved < 0.5 && Int(t * 2.2) % 2 == 0,
-                lit: Self.window(t, 3.5, 4.1, fade: 0.2),
+                text: saved > 0.5 ? "5 kayıt eklendi" : words,
+                placeholder: gathered > 0.6 ? "Hangi kelimeyle ararsın?" : "Link yapıştır, görsel bırak",
+                caret: gathered > 0.9 && saved < 0.5 && Int(t * 2.2) % 2 == 0,
+                lit: Self.window(t, 2.9, 3.6, fade: 0.3) * 0.6 + Self.window(t, 5.0, 5.7, fade: 0.2),
                 leading: {
-                    // What was dropped waits here, small, until it is saved.
-                    card([Color(red: 0.36, green: 0.42, blue: 0.98), Color(red: 0.72, green: 0.38, blue: 0.95)], width: 40, height: 28)
-                        .opacity(landed * (1 - saved))
-                        .scaleEffect(0.6 + 0.4 * landed)
-                        .frame(width: landed * (1 - saved) > 0.01 ? 40 : 0)
+                    // What went in waits here as a small stack until it is saved.
+                    ZStack {
+                        ForEach(0..<3, id: \.self) { index in
+                            MiniCard(kind: [.photo, .site, .poster][index], width: 38, height: 27)
+                                .rotationEffect(.degrees(Double(index - 1) * 7))
+                                .offset(x: CGFloat(index - 1) * 4)
+                        }
+                    }
+                    .opacity(gathered * (1 - saved))
+                    .scaleEffect(0.5 + 0.5 * gathered)
+                    .frame(width: gathered * (1 - saved) > 0.02 ? 52 : 0)
                 },
-                trailing: { keycap("↵", pressed: enter).opacity(Self.ramp(t, 2.9, 3.2) * (1 - saved)) })
-                .offset(y: 92)
-            // The thing itself, coming in from above and settling into the bar.
-            card([Color(red: 0.36, green: 0.42, blue: 0.98), Color(red: 0.72, green: 0.38, blue: 0.95)])
-                .rotationEffect(.degrees(7 * (1 - drop)))
-                .scaleEffect(1 - 0.76 * drop)
-                .offset(x: 120 - 310 * drop, y: -70 + 162 * drop * drop)
-                .opacity(Self.ramp(t, 0.15, 0.5) * (1 - Self.ramp(t, 1.3, 1.5)))
-                .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
+                trailing: { keycap("↵", pressed: enter).opacity(Self.ramp(t, 4.4, 4.7) * (1 - saved)) })
+                .offset(y: 132)
+
+            ForEach(poses.indices, id: \.self) { index in
+                let pose = poses[index]
+                let arrive = Self.pop(t, 0.35 + Double(index) * 0.2, 0.75)
+                let landed = min(1, max(0, arrive))
+                // then, one after another, into the bar
+                let sink = Self.ramp(t, 2.45 + Double(index) * 0.09, 3.15 + Double(index) * 0.09)
+                let drift = sin(t * 0.9 + Double(index) * 1.7) * 5 * (1 - sink)
+                MiniCard(kind: kinds[index], width: 188, height: 134)
+                    .rotationEffect(.degrees(pose.turn * landed * (1 - sink) + (1 - landed) * pose.turn * 3))
+                    .rotation3DEffect(.degrees(16 * (1 - sink)), axis: (1, 0, 0), perspective: 0.5)
+                    .scaleEffect((0.7 + 0.3 * arrive) * (1 - 0.82 * sink))
+                    .offset(x: pose.from.width * (1 - arrive) + pose.at.width * arrive * (1 - sink) + (-212) * sink,
+                            y: pose.from.height * (1 - arrive) + (pose.at.height + drift) * arrive * (1 - sink) + 132 * sink)
+                    .opacity(min(1, max(0, arrive * 1.6)) * (1 - Self.ramp(t, 2.95 + Double(index) * 0.09, 3.2 + Double(index) * 0.09)))
+                    .shadow(color: .black.opacity(0.6), radius: 26, y: 18)
+                    .zIndex(Double(index))
+            }
         }
         .opacity(out * Self.ramp(t, 0, 0.3))
     }
 
-    /// 2. A word is typed and the library answers: what matches stays, the rest steps back.
+    /// 2. A wall of everything you kept, leaning away; a word, and what matches comes forward.
     private func find(_ t: Double) -> some View {
-        let query = Self.typed("mavi", t, from: 1.0, to: 1.7)
-        let found = Self.ramp(t, 1.75, 2.25)
-        let out = 1 - Self.ramp(t, 5.4, 5.85)
-        let things: [(colors: [Color], symbol: String, match: Bool)] = [
-            ([Color(red: 0.98, green: 0.55, blue: 0.22), Color(red: 0.95, green: 0.30, blue: 0.35)], "photo", false),
-            ([Color(red: 0.20, green: 0.48, blue: 0.98), Color(red: 0.16, green: 0.75, blue: 0.92)], "link", true),
-            ([Color(white: 0.32), Color(white: 0.16)], "doc.text", false),
-            ([Color(red: 0.14, green: 0.30, blue: 0.82), Color(red: 0.42, green: 0.36, blue: 0.95)], "photo", true),
-            ([Color(red: 0.96, green: 0.42, blue: 0.68), Color(red: 0.98, green: 0.72, blue: 0.40)], "photo", false),
-        ]
+        let query = Self.typed("mavi", t, from: 1.6, to: 2.3)
+        let found = Self.ramp(t, 2.4, 3.1)
+        let out = 1 - Self.ramp(t, 7.0, 7.5)
+        let kinds: [MiniCard.Kind] = [.poster, .site, .type, .palette, .photo, .app, .mono, .photo, .poster, .site, .app, .type,
+                                      .site, .mono, .palette, .poster, .type, .photo, .app, .site, .mono]
+        let columns = 7
         return ZStack {
-            HStack(spacing: 14) {
-                ForEach(things.indices, id: \.self) { index in
-                    let thing = things[index]
-                    let arrive = Self.pop(t, 0.12 + Double(index) * 0.07)
-                    card(thing.colors, symbol: thing.symbol, width: 112, height: 82)
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.white.opacity(thing.match ? 0.9 * found : 0), lineWidth: 2))
-                        .scaleEffect(arrive * (thing.match ? 1 + 0.07 * found : 1 - 0.07 * found))
-                        .offset(y: thing.match ? -10 * found : 0)
-                        .opacity((thing.match ? 1 : 1 - 0.84 * found) * min(1, arrive))
-                        .saturation(thing.match ? 1 : 1 - 0.7 * found)
+            glow(0.12 + 0.34 * found, width: 620, height: 170).offset(y: 30)
+            ZStack {
+                ForEach(kinds.indices, id: \.self) { index in
+                    let row = index / columns, column = index % columns
+                    let kind = kinds[index]
+                    let match = kind == .site || kind == .photo
+                    let arrive = Self.pop(t, 0.15 + Double(column) * 0.05 + Double(row) * 0.09, 0.7)
+                    let x = (Double(column) - Double(columns - 1) / 2 + (row % 2 == 0 ? 0 : 0.5)) * 132 - 18 * t
+                    let lift = match ? found : 0
+                    MiniCard(kind: kind, width: 120, height: 86)
+                        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.85 * lift), lineWidth: 1.5))
+                        .shadow(color: Color(red: 0.15, green: 0.6, blue: 1).opacity(0.7 * lift), radius: 22)
+                        .scaleEffect(arrive * (1 + 0.16 * lift - (match ? 0 : 0.05 * found)))
+                        .offset(x: x, y: (Double(row) - 1) * 98 - 16 * lift)
+                        .opacity(min(1, max(0, arrive)) * (match ? 1 : 1 - 0.8 * found))
+                        .saturation(match ? 1 : 1 - 0.8 * found)
+                        .blur(radius: match ? 0 : 2.5 * found)
+                        .zIndex(match ? 2 : 0)
                 }
             }
+            .frame(width: 820, height: 300)
+            // The wall leans back, so it reads as a place with depth rather than a diagram.
+            .rotation3DEffect(.degrees(26), axis: (1, 0, 0), perspective: 0.55)
             .offset(y: -44)
-            bar(symbol: "magnifyingglass", text: query, placeholder: "Ara",
-                caret: t > 0.7 && t < 5.2 && Int(t * 2.2) % 2 == 0,
+            // It fades out on every side: no edge, just more of it than fits.
+            .mask(
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
+                                       .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.26),
+                                                 .init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+            )
+
+            bar(symbol: "magnifyingglass", text: query, placeholder: "Ara", caret: t > 1.2 && t < 6.8 && Int(t * 2.2) % 2 == 0,
+                lit: found * 0.5,
                 trailing: {
-                    Text("2 sonuç").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.5)).opacity(found)
+                    Text("6 sonuç").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.55)).opacity(found)
                 })
-                .offset(y: 92)
+                .offset(y: 136)
         }
         .opacity(out * Self.ramp(t, 0, 0.3))
     }
 
-    /// 3. The shortcut is pressed, wherever you are, and the bar is there.
+    /// 3. Other apps are open; the keys go down, and the bar is there in front of them.
     private func anywhere(_ t: Double) -> some View {
         let glyphs = shortcuts.display(.bar).map(String.init)
-        let rise = Self.ramp(t, 1.5, 2.0)
-        let out = 1 - Self.ramp(t, 4.6, 5.05)
+        let rise = Self.ramp(t, 1.9, 2.5)
+        let link = Self.typed("stripe.com/pricing", t, from: 3.0, to: 4.1)
+        let saved = Self.ramp(t, 4.7, 4.95)
+        let out = 1 - Self.ramp(t, 6.4, 6.9)
         return ZStack {
-            HStack(spacing: 14) {
+            // Whatever you happened to be in: two windows, out of focus, drifting a little.
+            ForEach(0..<2, id: \.self) { side in
+                let sign: CGFloat = side == 0 ? -1 : 1
+                AppWindow(variant: side)
+                    .frame(width: 330, height: 220)
+                    .rotation3DEffect(.degrees(Double(-sign) * 16), axis: (0, 1, 0), perspective: 0.6)
+                    .offset(x: sign * 236 + sin(t * 0.5 + Double(side)) * 4, y: -52 + cos(t * 0.45 + Double(side) * 2) * 4)
+                    .blur(radius: 1.2 + 2.6 * rise)
+                    .opacity(0.75 - 0.4 * rise)
+            }
+            glow(0.12 + 0.6 * rise).offset(y: 120)
+            HStack(spacing: 16) {
                 ForEach(glyphs.indices, id: \.self) { index in
-                    let at = 0.6 + Double(index) * 0.2
-                    // Each key goes down in turn and they are let go together.
-                    keycap(glyphs[index], size: 84, pressed: Self.ramp(t, at, at + 0.12) * (1 - Self.ramp(t, 1.55, 1.8)))
-                        .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
+                    let at = 0.8 + Double(index) * 0.22
+                    keycap(glyphs[index], size: 86, pressed: Self.ramp(t, at, at + 0.12) * (1 - Self.ramp(t, 1.95, 2.2)))
+                        .shadow(color: .black.opacity(0.6), radius: 20, y: 14)
                 }
             }
-            .offset(y: -42 - 8 * rise)
-            bar(symbol: "plus", text: "", placeholder: "Link yapıştır, görsel bırak ya da not yaz",
-                caret: rise > 0.9 && Int(t * 2.2) % 2 == 0)
-                .scaleEffect(0.94 + 0.06 * rise)
-                .offset(y: 92 + 30 * (1 - rise))
+            .scaleEffect(1 - 0.12 * rise)
+            .offset(y: -58 - 14 * rise)
+            .opacity(1 - 0.35 * rise)
+            bar(symbol: saved > 0.5 ? "checkmark.circle.fill" : "link", text: saved > 0.5 ? "Kaydedildi" : link,
+                placeholder: "Link yapıştır, görsel bırak ya da not yaz",
+                caret: rise > 0.9 && saved < 0.5 && Int(t * 2.2) % 2 == 0,
+                lit: Self.window(t, 2.1, 2.9, fade: 0.3) * 0.7 + Self.window(t, 4.6, 5.3, fade: 0.2))
+                .scaleEffect(0.9 + 0.1 * Self.pop(t, 1.9, 0.6))
+                .offset(y: 132 + 46 * (1 - rise))
                 .opacity(rise)
         }
         .opacity(out * Self.ramp(t, 0, 0.3))
+    }
+}
+
+/// A saved thing, drawn with enough in it to be recognised: a page, a poster, a palette, a photo…
+/// These stand in for a new user's library, which is still empty.
+private struct MiniCard: View {
+    enum Kind { case site, poster, palette, photo, app, type, mono }
+    let kind: Kind
+    var width: CGFloat = 170
+    var height: CGFloat = 120
+
+    private var u: CGFloat { width / 170 }
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 15 * u, style: .continuous) }
+
+    var body: some View {
+        face
+            .frame(width: width, height: height)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.35), Color.white.opacity(0.06)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: max(0.6, u)))
+    }
+
+    private func line(_ w: CGFloat, _ opacity: Double, height h: CGFloat = 5) -> some View {
+        Capsule().fill(Color.white.opacity(opacity)).frame(width: w * u, height: h * u)
+    }
+
+    @ViewBuilder
+    private var face: some View {
+        switch kind {
+        case .site:
+            // a landing page: window dots, a hero block, a headline, a button
+            ZStack(alignment: .topLeading) {
+                Color(red: 0.06, green: 0.07, blue: 0.11)
+                VStack(alignment: .leading, spacing: 7 * u) {
+                    HStack(spacing: 3 * u) {
+                        ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.white.opacity(0.25)).frame(width: 4 * u, height: 4 * u) }
+                    }
+                    RoundedRectangle(cornerRadius: 7 * u, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(red: 0.18, green: 0.36, blue: 1.0), Color(red: 0.20, green: 0.85, blue: 0.98)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .frame(height: 52 * u)
+                        .overlay(alignment: .bottomLeading) {
+                            Circle().fill(Color.white.opacity(0.35)).frame(width: 46 * u).blur(radius: 10 * u).offset(x: 20 * u, y: 16 * u)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 7 * u, style: .continuous))
+                    line(92, 0.85, height: 6)
+                    HStack(spacing: 6 * u) {
+                        line(58, 0.3)
+                        Capsule().fill(Color.white).frame(width: 30 * u, height: 9 * u)
+                    }
+                }
+                .padding(11 * u)
+            }
+        case .poster:
+            ZStack {
+                LinearGradient(colors: [Color(red: 1.0, green: 0.45, blue: 0.20), Color(red: 0.96, green: 0.22, blue: 0.52)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                Circle().fill(Color(red: 1.0, green: 0.85, blue: 0.3)).frame(width: 90 * u).blur(radius: 22 * u).offset(x: 46 * u, y: -34 * u)
+                VStack(alignment: .leading, spacing: 4 * u) {
+                    Text("Aa").font(.system(size: 46 * u, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                    line(70, 0.8)
+                    line(44, 0.5)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(13 * u)
+            }
+        case .palette:
+            ZStack {
+                Color(red: 0.95, green: 0.94, blue: 0.91)
+                HStack(spacing: 5 * u) {
+                    ForEach([Color(red: 0.10, green: 0.12, blue: 0.16), Color(red: 0.93, green: 0.36, blue: 0.22),
+                             Color(red: 0.98, green: 0.78, blue: 0.30), Color(red: 0.30, green: 0.62, blue: 0.52)], id: \.self) { color in
+                        RoundedRectangle(cornerRadius: 8 * u, style: .continuous).fill(color)
+                    }
+                }
+                .padding(12 * u)
+            }
+        case .photo:
+            // dusk over hills
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.05, green: 0.10, blue: 0.36), Color(red: 0.14, green: 0.42, blue: 0.92), Color(red: 0.55, green: 0.80, blue: 0.98)],
+                               startPoint: .top, endPoint: .bottom)
+                Circle().fill(Color.white.opacity(0.95)).frame(width: 22 * u).blur(radius: 1.5 * u).offset(x: 34 * u, y: -18 * u)
+                Circle().fill(Color.white.opacity(0.5)).frame(width: 60 * u).blur(radius: 18 * u).offset(x: 34 * u, y: -18 * u)
+                Hills(phase: 0.0).fill(Color(red: 0.07, green: 0.20, blue: 0.52)).offset(y: 18 * u)
+                Hills(phase: 1.7).fill(Color(red: 0.03, green: 0.09, blue: 0.28)).offset(y: 34 * u)
+            }
+        case .app:
+            ZStack {
+                Color(white: 0.07)
+                VStack(spacing: 9 * u) {
+                    ForEach(0..<2, id: \.self) { row in
+                        HStack(spacing: 9 * u) {
+                            ForEach(0..<3, id: \.self) { column in
+                                let colors: [[Color]] = [
+                                    [Color(red: 0.99, green: 0.76, blue: 0.20), Color(red: 0.98, green: 0.50, blue: 0.16)],
+                                    [Color(red: 0.36, green: 0.86, blue: 0.56), Color(red: 0.12, green: 0.62, blue: 0.48)],
+                                    [Color(red: 0.98, green: 0.36, blue: 0.48), Color(red: 0.80, green: 0.16, blue: 0.42)],
+                                    [Color(white: 0.92), Color(white: 0.70)],
+                                    [Color(red: 0.72, green: 0.46, blue: 0.98), Color(red: 0.44, green: 0.26, blue: 0.90)],
+                                    [Color(red: 0.99, green: 0.60, blue: 0.40), Color(red: 0.94, green: 0.32, blue: 0.30)],
+                                ]
+                                RoundedRectangle(cornerRadius: 9 * u, style: .continuous)
+                                    .fill(LinearGradient(colors: colors[row * 3 + column], startPoint: .top, endPoint: .bottom))
+                                    .frame(width: 36 * u, height: 36 * u)
+                            }
+                        }
+                    }
+                }
+            }
+        case .type:
+            ZStack(alignment: .bottomLeading) {
+                Color(red: 0.93, green: 0.91, blue: 0.86)
+                VStack(alignment: .leading, spacing: -4 * u) {
+                    Text("Less,").font(.system(size: 34 * u, weight: .heavy)).foregroundStyle(Color(white: 0.08))
+                    Text("but better").font(.system(size: 22 * u, weight: .medium, design: .serif)).italic().foregroundStyle(Color(white: 0.08))
+                }
+                .padding(13 * u)
+            }
+        case .mono:
+            // a dark interface screenshot
+            ZStack(alignment: .topLeading) {
+                Color(white: 0.11)
+                HStack(alignment: .top, spacing: 8 * u) {
+                    VStack(alignment: .leading, spacing: 6 * u) {
+                        line(26, 0.5); line(20, 0.2); line(24, 0.2); line(18, 0.2)
+                    }
+                    VStack(alignment: .leading, spacing: 6 * u) {
+                        RoundedRectangle(cornerRadius: 6 * u, style: .continuous).fill(Color.white.opacity(0.10)).frame(height: 40 * u)
+                        HStack(spacing: 6 * u) {
+                            RoundedRectangle(cornerRadius: 6 * u, style: .continuous).fill(Color.white.opacity(0.07)).frame(height: 34 * u)
+                            RoundedRectangle(cornerRadius: 6 * u, style: .continuous).fill(Color.white.opacity(0.16)).frame(height: 34 * u)
+                        }
+                    }
+                }
+                .padding(12 * u)
+            }
+        }
+    }
+}
+
+/// A line of soft hills across the bottom of a card.
+private struct Hills: Shape {
+    var phase: Double
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+        let steps = 24
+        for step in 0...steps {
+            let x = Double(step) / Double(steps)
+            let y = 0.62 - 0.10 * sin(x * 5.2 + phase) - 0.05 * sin(x * 11.0 + phase * 2.3)
+            path.addLine(to: CGPoint(x: rect.minX + rect.width * x, y: rect.minY + rect.height * y))
+        }
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// Some other app's window, seen in passing.
+private struct AppWindow: View {
+    let variant: Int
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.white.opacity(0.22)).frame(width: 9, height: 9) }
+                Spacer()
+                Capsule().fill(Color.white.opacity(0.10)).frame(width: 120, height: 14)
+                Spacer()
+            }
+            if variant == 0 {
+                // a browser on a page
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(red: 0.45, green: 0.30, blue: 0.95), Color(red: 0.95, green: 0.40, blue: 0.60)],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(height: 96)
+                Capsule().fill(Color.white.opacity(0.5)).frame(width: 190, height: 9)
+                Capsule().fill(Color.white.opacity(0.2)).frame(width: 130, height: 7)
+            } else {
+                // a design tool with a canvas
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(0..<5, id: \.self) { index in Capsule().fill(Color.white.opacity(index == 1 ? 0.45 : 0.16)).frame(width: 54, height: 7) }
+                    }
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.07))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(LinearGradient(colors: [Color(red: 0.20, green: 0.80, blue: 0.70), Color(red: 0.15, green: 0.45, blue: 0.95)],
+                                                     startPoint: .top, endPoint: .bottom))
+                                .frame(width: 84, height: 84))
+                }
+                .frame(height: 136)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(shape.fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)))
+        .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)))
+        .shadow(color: .black.opacity(0.6), radius: 30, y: 20)
     }
 }
