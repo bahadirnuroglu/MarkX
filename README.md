@@ -7,10 +7,12 @@ Tasarım ekibi için Mac'te çalışan yer imi ve ilham kitaplığı. Link, gör
 macOS 14 ya da üstü gerekir. Terminal'de:
 
 ```bash
-git clone <depo adresi> MarkX
+git clone https://github.com/bahadirnuroglu/MarkX.git MarkX
 cd MarkX
 ./scripts/install.sh
 ```
+
+Depo gizli; klonlamak için o GitHub hesabına erişimin olmalı (`gh auth login` ya da tarayıcıdan giriş).
 
 Betik uygulamayı bu Mac'te derler, `/Applications/MarkX.app` olarak kurar ve açar. "Swift bulunamadı" derse önce `xcode-select --install` çalıştır.
 
