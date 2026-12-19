@@ -102,23 +102,20 @@ struct MainView: View {
         .overlay {
             if showIntro {
                 ZStack {
+                    // Black under both, so the library never shows through while one fades into the other.
+                    Color.black.ignoresSafeArea()
                     if filmDone {
-                        // Picks up exactly on the frame the wave uncovered.
+                        // The film ends on black; the introduction's own logo scene is skipped.
                         IntroView(startAt: LaunchFilm.movie == nil ? 0 : IntroView.handover) {
                             UserDefaults.standard.set(true, forKey: IntroView.seenKey)
                             withAnimation(.easeInOut(duration: 0.7)) { showIntro = false }
                             bar.focusTick += 1
                         }
+                        .transition(.opacity)
                     } else {
-                        LaunchFilm(reveal: { size, scale in
-                            let renderer = ImageRenderer(content:
-                                IntroView(heldAt: IntroView.handover, onFinish: {})
-                                    .frame(width: size.width, height: size.height)
-                                    .environment(\.colorScheme, .dark))
-                            renderer.scale = scale
-                            return renderer.cgImage
-                        }, onDone: { filmDone = true })
-                        .ignoresSafeArea()
+                        LaunchFilm(onDone: { withAnimation(.easeInOut(duration: 0.9)) { filmDone = true } })
+                            .ignoresSafeArea()
+                            .transition(.opacity)
                     }
                 }
                 .transition(.opacity.combined(with: .scale(scale: 1.06)))

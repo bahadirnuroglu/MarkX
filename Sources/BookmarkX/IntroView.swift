@@ -10,8 +10,8 @@ struct IntroView: View {
     var heldAt: Double?
     let onFinish: () -> Void
 
-    /// The moment the launch film's wave uncovers: the cards have arrived and the first line is up.
-    static let handover = 6.0
+    /// Where the story starts after the launch film: past its own logo scene, as the cards begin to arrive.
+    static let handover = 3.4
 
     static let seenKey = "intro.seen"
     static let show = Notification.Name("markx.intro.show")
