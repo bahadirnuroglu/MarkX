@@ -134,6 +134,8 @@ struct GlobeView: View {
         let radius, cardWidth, cardHeight, stepY: Double
         /// Cards are laid out at this many times their normal size, text included, so they stay sharp up close.
         let zoom: Double
+        /// How strongly a turned card narrows toward its far edge: the card's width over the viewing distance.
+        let perspective: Double
     }
 
     private func metrics(_ size: CGSize) -> Metrics {
@@ -142,7 +144,8 @@ struct GlobeView: View {
         let cardHeight = cardWidth * 0.76
         let radius = (cardWidth + gap) * zoom / stepX
         return Metrics(radius: radius, cardWidth: cardWidth, cardHeight: cardHeight,
-                       stepY: (cardHeight + gap + 4) * zoom / radius, zoom: zoom)
+                       stepY: (cardHeight + gap + 4) * zoom / radius, zoom: zoom,
+                       perspective: cardWidth * zoom / (radius * 2.4))
     }
 
     var body: some View {
@@ -163,8 +166,9 @@ struct GlobeView: View {
                         .accessibilityLabel(place.item.displayTitle)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { onOpen(place.item) }
-                        .rotation3DEffect(.radians(place.yaw), axis: (0, 1, 0), perspective: 0.25)
-                        .rotation3DEffect(.radians(place.pitch), axis: (1, 0, 0), perspective: 0.25)
+                        // One turn that lays the card flat on the sphere where it sits. (Two separate turns,
+                        // each with its own perspective, bent the cards near the edges.)
+                        .rotation3DEffect(.radians(place.turn), axis: place.axis, perspective: m.perspective)
                         .scaleEffect(place.scale)
                         .opacity(place.opacity)
                         .offset(x: place.x, y: place.y)
@@ -218,7 +222,10 @@ struct GlobeView: View {
 
     private struct Placement: Identifiable {
         let item: Item
-        let x, y, scale, opacity, depth, yaw, pitch: Double
+        let x, y, scale, opacity, depth: Double
+        /// The card's tilt as a single rotation: how far, and around what.
+        let turn: Double
+        let axis: (x: CGFloat, y: CGFloat, z: CGFloat)
         var id: Item.ID { item.id }
     }
 
@@ -235,6 +242,13 @@ struct GlobeView: View {
             let facing = cos(ax) * cos(ay)
             guard facing > 0.25 else { continue }
             let scale = distance / (distance + radius * (1 - facing))
+            // The card leans straight away from the middle of the view, by as much as it is off-centre.
+            // No twist around its own face: cards stay upright, like the reference, and rows stay rows.
+            let sx = sin(ax) * cos(ay), sy = sin(ay)
+            let off = (sx * sx + sy * sy).squareRoot()
+            // A little less than the true angle: at the full amount the corner cards turn into diamonds.
+            let turn = acos(min(1, max(-1, facing))) * 0.72
+            let axis: (x: CGFloat, y: CGFloat, z: CGFloat) = off < 1e-6 ? (0, 1, 0) : (-sy / off, sx / off, 0)
             result.append(Placement(
                 item: item,
                 x: radius * sin(ax),
@@ -242,8 +256,8 @@ struct GlobeView: View {
                 scale: scale,
                 opacity: min(1, max(0, (facing - 0.25) / 0.25)),
                 depth: facing,
-                yaw: ax,
-                pitch: -ay))
+                turn: turn,
+                axis: axis))
         }
         return result
     }
