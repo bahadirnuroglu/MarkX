@@ -1,0 +1,589 @@
+import AVKit
+import AppKit
+import SwiftUI
+
+/// The viewer. Layout follows what people come here to do, in order:
+/// look at the thing, fix how it will be found (keywords), then act on it.
+struct DetailView: View {
+    @EnvironmentObject private var store: LibraryStore
+    let item: Item
+    let position: String
+    /// 0 when the viewer was just opened; -1 / 1 when it was reached by stepping back / forward.
+    var arrival = 0
+    let onClose: () -> Void
+    let onStep: (Int) -> Void
+
+    @State private var title = ""
+    @State private var keywords: [String] = []
+    @State private var newKeyword = ""
+    @State private var note = ""
+    @State private var showText = false
+    @State private var keywordHint = false
+    @State private var keyMonitor: Any?
+    /// Drives the arrival: the picture glides in from the side it was stepped from.
+    @State private var settled = false
+    @FocusState private var keywordFocused: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            HStack(alignment: .top, spacing: 20) {
+                preview
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(x: settled ? 0 : Double(arrival) * 56)
+                    .scaleEffect(settled || arrival != 0 ? 1 : 1.04)
+                    .contentShape(Rectangle())
+                    .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
+                panel.frame(width: 320)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+        }
+        .onAppear {
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { settled = true }
+            title = item.title
+            keywords = item.keywords
+            note = item.note
+            NSApp.keyWindow?.makeFirstResponder(nil)
+            installKeys()
+        }
+        .onDisappear {
+            if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+            commit()
+        }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: item.kind.symbol).font(.system(size: 12, weight: .semibold))
+                Text(item.kind.singular).font(.system(size: 13, weight: .semibold))
+                if let host = item.host {
+                    Text("· \(host)").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 38)
+            .glass(in: Capsule())
+
+            Spacer()
+
+            HStack(spacing: 2) {
+                HeaderButton(symbol: "chevron.left", help: "Önceki (←)") { onStep(-1) }
+                Text(position)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .padding(.horizontal, 4)
+                HeaderButton(symbol: "chevron.right", help: "Sonraki (→)") { onStep(1) }
+                Divider().frame(height: 16).padding(.horizontal, 4)
+                Menu {
+                    ItemActions(item: item)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 32, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Diğer işlemler")
+                HeaderButton(symbol: "xmark", help: "Kapat (esc)", action: onClose)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 38)
+            .glass(in: Capsule())
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 6)
+        .padding(.bottom, 18)
+    }
+
+    // MARK: Preview
+
+    private var frameShape: RoundedRectangle { RoundedRectangle(cornerRadius: 28, style: .continuous) }
+    private var innerShape: RoundedRectangle { RoundedRectangle(cornerRadius: 18, style: .continuous) }
+
+    @ViewBuilder
+    private var preview: some View {
+        switch item.kind {
+        case .image:
+            if let file = store.fileURL(item), let image = FullImageCache.image(at: file) {
+                framed(Image(nsImage: image).resizable().scaledToFit())
+            } else { thumbOrIcon }
+        case .video:
+            if let file = store.fileURL(item) {
+                framed(VideoPlayer(player: AVPlayer(url: file)).aspectRatio(item.aspect ?? 16 / 9, contentMode: .fit))
+            } else { thumbOrIcon }
+        case .note:
+            ScrollView {
+                Text(item.note)
+                    .font(.system(size: 18))
+                    .lineSpacing(6)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: 620, alignment: .leading)
+                    .padding(32)
+            }
+            .frame(maxWidth: 700)
+            .glass(in: frameShape)
+        case .link, .file:
+            thumbOrIcon
+        }
+    }
+
+    /// The glass frame around whatever is being looked at.
+    private func framed(_ content: some View) -> some View {
+        content
+            .clipShape(innerShape)
+            .padding(12)
+            .glass(in: frameShape)
+            .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
+    }
+
+    @ViewBuilder
+    private var thumbOrIcon: some View {
+        if let image = ThumbCache.shared.image(named: item.thumbName) {
+            framed(Image(nsImage: image).resizable().scaledToFit())
+        } else {
+            Image(systemName: item.kind.symbol)
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.tertiary)
+                .frame(width: 260, height: 180)
+                .glass(in: frameShape)
+        }
+    }
+
+    // MARK: Panel
+
+    private var panel: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                // 1. What it is, and using it.
+                VStack(alignment: .leading, spacing: 6) {
+                    TextField("Başlık ekle", text: $title, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 16, weight: .semibold))
+                        .lineLimit(1...3)
+                        .onSubmit(commit)
+                    Text(metaLine)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if item.kind != .note {
+                        TextField("Neden kaydettin? Not ekle", text: $note, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1...8)
+                            .padding(.top, 4)
+                            .onSubmit(commit)
+                    }
+                }
+
+                actions
+
+                Divider().opacity(0.5)
+
+                // 2. How it will be found.
+                VStack(alignment: .leading, spacing: 10) {
+                    label("Anahtar kelimeler", hint: keywordHint ? "en az bir kelime kalmalı" : "bunlarla bulursun")
+                    FlowLayout(spacing: 6) {
+                        ForEach(keywords, id: \.self) { word in
+                            KeywordChip(word: word) {
+                                // At least one keyword always stays: it is how the item is found.
+                                guard keywords.count > 1 else { keywordHint = true; return }
+                                keywords.removeAll { $0 == word }
+                                commit()
+                            }
+                        }
+                        TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : "+ ekle", text: $newKeyword)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(minWidth: keywords.isEmpty ? 190 : 70, maxWidth: 190)
+                            .frame(height: 28)
+                            .focused($keywordFocused)
+                            .onSubmit { addKeyword(); keywordFocused = true }
+                            .onChange(of: newKeyword) { _, value in
+                                if value.contains(",") { addKeyword() }
+                            }
+                            .onKeyPress(.tab) {
+                                guard !newKeyword.isEmpty, let first = keywordSuggestions.first else { return .ignored }
+                                newKeyword = first
+                                addKeyword()
+                                return .handled
+                            }
+                    }
+                    .animation(Motion.spring, value: keywords)
+                    // A few quiet suggestions; the full list only while you are adding.
+                    let shown = Array(keywordSuggestions.prefix(keywordFocused ? 8 : 3))
+                    if !shown.isEmpty {
+                        FlowLayout(spacing: 4) {
+                            ForEach(shown, id: \.self) { word in
+                                Button {
+                                    newKeyword = word
+                                    addKeyword()
+                                    keywordFocused = true
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "plus").font(.system(size: 8, weight: .bold))
+                                        Text(word).font(.system(size: 12))
+                                    }
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 8)
+                                    .frame(height: 22)
+                                    .background(Capsule().fill(Color.white.opacity(0.06)))
+                                    .contentShape(Capsule())
+                                }
+                                .buttonStyle(.pressable)
+                                .hoverLift()
+                                .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                                .help("“\(word)” kelimesini ekle")
+                            }
+                        }
+                        .animation(Motion.spring, value: shown)
+                    }
+                    // Folders: optional, and one item can sit in several.
+                    FolderMenu(selection: Binding(
+                        get: { Set(item.folderIDs) },
+                        set: { chosen in
+                            let before = Set(item.folderIDs)
+                            for id in chosen.subtracting(before) { store.setFolder(id, contains: true, for: [item.id]) }
+                            for id in before.subtracting(chosen) { store.setFolder(id, contains: false, for: [item.id]) }
+                        }))
+                        .padding(.top, 4)
+                }
+
+                // 3. What the app worked out on its own — also searchable, but secondary.
+                if !item.colors.isEmpty || !item.ocrText.isEmpty {
+                    Divider().opacity(0.5)
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !item.colors.isEmpty {
+                            HStack(spacing: 7) {
+                                ForEach(Keywords.parse(item.colors), id: \.self) { name in
+                                    Button {
+                                        onClose()
+                                        store.searchRequest = name
+                                    } label: {
+                                        Circle().fill(ColorNames.swatch(name) ?? .gray)
+                                            .overlay(Circle().strokeBorder(Color.white.opacity(0.3)))
+                                            .frame(width: 16, height: 16)
+                                            .contentShape(Circle())
+                                    }
+                                    .buttonStyle(.pressable)
+                                    .hoverLift(scale: 1.25)
+                                    .help("\(name): bu renkteki kayıtları ara")
+                                    .accessibilityLabel("\(name) renkli kayıtları ara")
+                                }
+                            }
+                        }
+                        if !item.ocrText.isEmpty {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Button { withAnimation(.easeOut(duration: 0.15)) { showText.toggle() } } label: {
+                                        HStack(spacing: 5) {
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .rotationEffect(.degrees(showText ? 90 : 0))
+                                            Text("Görseldeki yazı").font(.system(size: 12, weight: .medium))
+                                        }
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    Button("Kopyala") { ItemActions.copy(string: item.ocrText) }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11, weight: .medium))
+                                }
+                                .foregroundStyle(.secondary)
+                                if showText {
+                                    Text(item.ocrText)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                        .lineLimit(12)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(20)
+        }
+        .scrollIndicators(.never)
+        .glass(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    /// Where it came from and when, on one line.
+    private var metaLine: String {
+        let date = item.createdAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "tr_TR")))
+        return [item.host, date].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        let link = item.url.flatMap(URL.init(string:))
+        let file = store.fileURL(item)
+        FlowLayout(spacing: 8) {
+            if let link {
+                ActionButton(title: "Aç", symbol: "arrow.up.right", primary: true) { NSWorkspace.shared.open(link) }
+                ActionButton(title: "Linki kopyala", symbol: "link") { ItemActions.copy(string: link.absoluteString) }
+            }
+            if let file {
+                if link == nil {
+                    ActionButton(title: "Kopyala", symbol: "doc.on.doc", primary: true) {
+                        ItemActions.copy(file: file, asImage: item.kind == .image)
+                    }
+                    ActionButton(title: "Aç", symbol: "arrow.up.right") { NSWorkspace.shared.open(file) }
+                }
+                ActionButton(title: "Finder'da göster", symbol: "folder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            }
+            if item.kind == .note {
+                ActionButton(title: "Notu kopyala", symbol: "doc.on.doc", primary: true) { ItemActions.copy(string: item.note) }
+            }
+        }
+    }
+
+    private func label(_ text: String, hint: String) -> some View {
+        HStack(spacing: 6) {
+            Text(text.uppercased()).font(.system(size: 10, weight: .bold)).kerning(0.6)
+            Text(hint).font(.system(size: 10)).foregroundStyle(.tertiary)
+        }
+        .foregroundStyle(.secondary)
+    }
+
+    /// Known keywords this item doesn't have yet, matching what is being typed.
+    private var keywordSuggestions: [String] {
+        let typing = TextFold.fold(newKeyword.trimmingCharacters(in: .whitespaces))
+        let used = Set(keywords.map(TextFold.fold))
+        var out = Array(contentWords.filter { word in
+            let folded = TextFold.fold(word)
+            return !used.contains(folded) && (typing.isEmpty || folded.hasPrefix(typing))
+        }.prefix(5))
+        var seen = Set(out.map(TextFold.fold))
+        for word in store.suggestions(for: (keywords + [newKeyword]).joined(separator: ",")) where out.count < 8 && seen.insert(TextFold.fold(word)).inserted {
+            out.append(word)
+        }
+        return out
+    }
+
+    /// Read from the item itself: site, title, text in the image, colours.
+    private var contentWords: [String] { ContentHints.words(for: item) }
+
+    private func addKeyword() {
+        let fresh = Keywords.parse(newKeyword).filter { word in
+            !keywords.contains { TextFold.fold($0) == TextFold.fold(word) }
+        }
+        newKeyword = ""
+        guard !fresh.isEmpty else { return }
+        keywords.append(contentsOf: fresh)
+        commit()
+    }
+
+    // MARK: Behaviour
+
+    private func commit() {
+        var updated = item
+        updated.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.keywords = keywords + Keywords.parse(newKeyword)
+        if item.kind != .note { updated.note = note.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if updated != item { store.update(updated) }
+    }
+
+    /// ← → and esc act on the viewer unless the user is typing in a field.
+    private func installKeys() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard let window = NSApp.keyWindow, window === event.window, !(window is NSPanel) else { return event }
+            let typing = window.firstResponder is NSTextView
+            switch event.keyCode {
+            case 53: // esc
+                if typing { window.makeFirstResponder(nil) } else { onClose() }
+                return nil
+            case 51 where !typing && event.modifierFlags.contains(.command): // ⌘⌫
+                store.delete(item)
+                return nil
+            case 123 where !typing: onStep(-1); return nil
+            case 124 where !typing: onStep(1); return nil
+            default: return event
+            }
+        }
+    }
+}
+
+
+private struct HeaderButton: View {
+    let symbol: String
+    var help = ""
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 32, height: 30)
+                .background(Capsule().fill(Color.white.opacity(hover ? 0.12 : 0)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .onHover { hover = $0 }
+        .animation(Motion.hover, value: hover)
+        .help(help)
+    }
+}
+
+private struct KeywordChip: View {
+    let word: String
+    let onRemove: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(word).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            if hover {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .heavy))
+                }
+                .buttonStyle(.plain)
+                .help("Kelimeyi kaldır")
+                .transition(.opacity.combined(with: .scale(scale: 0.4)))
+            }
+        }
+        .foregroundStyle(.black)
+        .padding(.horizontal, 11)
+        .frame(height: 28)
+        .background(Capsule().fill(Color.white))
+        .onHover { hover = $0 }
+        .animation(Motion.spring, value: hover)
+        .transition(.scale(scale: 0.6).combined(with: .opacity))
+    }
+}
+
+private struct ActionButton: View {
+    let title: String
+    let symbol: String
+    var primary = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 11, weight: .bold))
+                Text(title).font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(primary ? Color.black : Color.white)
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .contentShape(Capsule())
+            .background { if primary { Capsule().fill(Color.white) } }
+            .modifier(GlassIf(active: !primary))
+        }
+        .buttonStyle(.pressable)
+        .hoverLift(scale: 1.03)
+    }
+}
+
+private struct GlassIf: ViewModifier {
+    let active: Bool
+    func body(content: Content) -> some View {
+        if active { content.glass(in: Capsule(), interactive: true) } else { content }
+    }
+}
+
+/// Wraps children onto as many rows as they need.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: proposal.width ?? rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(subviews, width: bounds.width)
+        for (index, origin) in rows.origins.enumerated() {
+            subviews[index].place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
+                                  proposal: ProposedViewSize(rows.sizes[index]))
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (origins: [CGPoint], sizes: [CGSize], width: CGFloat, height: CGFloat) {
+        var origins: [CGPoint] = [], sizes: [CGSize] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
+        for view in subviews {
+            var size = view.sizeThatFits(.unspecified)
+            size.width = min(size.width, width)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            sizes.append(size)
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxX = max(maxX, x - spacing)
+        }
+        return (origins, sizes, maxX, y + rowHeight)
+    }
+}
+
+struct GlassIconButton: View {
+    let symbol: String
+    var help = ""
+    var size: CGFloat = 32
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.38, weight: .semibold))
+                .frame(width: size, height: size)
+                .contentShape(Circle())
+                .glass(in: Circle(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+struct GlassTextButton: View {
+    let title: String
+    var symbol: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Text(title)
+                if let symbol { Image(systemName: symbol).font(.system(size: 11, weight: .bold)) }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .padding(.horizontal, 18)
+            .frame(height: 38)
+            .contentShape(Capsule())
+            .glass(in: Capsule(), interactive: true)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The viewer redraws while it animates; this keeps it from reading the file from disk each time.
+enum FullImageCache {
+    private static let cache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    static func image(at url: URL) -> NSImage? {
+        if let hit = cache.object(forKey: url as NSURL) { return hit }
+        guard let image = NSImage(contentsOf: url) else { return nil }
+        cache.setObject(image, forKey: url as NSURL)
+        return image
+    }
+}

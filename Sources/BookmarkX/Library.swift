@@ -1,0 +1,789 @@
+import AppKit
+import Foundation
+import ImageIO
+import LinkPresentation
+import QuickLookThumbnailing
+import UniformTypeIdentifiers
+
+/// The library: one folder holding the database, the saved files and their thumbnails.
+/// Keeping everything under a single root is what lets a sync layer be added later.
+@MainActor
+final class LibraryStore: ObservableObject {
+    static let shared = LibraryStore()
+
+    @Published private(set) var items: [Item] = []
+    @Published private(set) var counts: [ItemKind: Int] = [:]
+    @Published private(set) var total = 0
+    /// Links still waiting for their title and preview image (after an import, mostly).
+    @Published private(set) var pendingPreviews = 0
+    @Published var query = "" { didSet { if query != oldValue { reload() } } }
+    @Published var filter: ItemKind? { didSet { if filter != oldValue { reload() } } }
+    @Published var focusSearch = 0
+    @Published var showImport = false
+    /// Set from outside the main window (menu-bar panel) to open one item in the viewer.
+    @Published var openRequest: Item.ID?
+    /// Set to run a search in the main window from elsewhere (the floating bar).
+    @Published var searchRequest: String?
+    /// Every keyword in use, most used first. Feeds the suggestions while typing.
+    @Published private(set) var topKeywords: [String] = []
+    /// The item removed last, kept until the "Geri al" toast goes away.
+    @Published private(set) var deletedBatch: [Item] = []
+    /// Changes with every delete, so the undo toast restarts its countdown.
+    @Published private(set) var deleteToken = UUID()
+    @Published private(set) var folders: [Folder] = []
+    /// A shared folder (or backup) opened to look through; shown as a sheet over the library.
+    @Published var sharedPreview: SharedPackage?
+    /// The folder tab that is open; nil shows everything.
+    @Published var folderFilter: Folder.ID? { didSet { if folderFilter != oldValue { reload() } } }
+
+    let root: URL
+    let filesDir: URL
+    let thumbsDir: URL
+    private let db: Database
+
+    private var reloadScheduled = false
+    private var enriching = Set<String>()
+    private static let maxConcurrentPreviews = 3
+
+    private static let columns =
+        "i.id,i.kind,i.title,i.url,i.file,i.thumb,i.note,i.keywords,i.created,i.aspect,i.ocr,i.labels,i.colors," +
+        "(SELECT group_concat(f.folder_id) FROM item_folders f WHERE f.item_id = i.id)"
+
+    private init() {
+        let fm = FileManager.default
+        if let custom = ProcessInfo.processInfo.environment["BOOKMARKX_HOME"] {
+            root = URL(fileURLWithPath: custom, isDirectory: true)
+        } else {
+            root = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appending(path: "BookmarkX/Library", directoryHint: .isDirectory)
+        }
+        filesDir = root.appending(path: "files", directoryHint: .isDirectory)
+        thumbsDir = root.appending(path: "thumbs", directoryHint: .isDirectory)
+        try? fm.createDirectory(at: filesDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: thumbsDir, withIntermediateDirectories: true)
+        do {
+            db = try Database(path: root.appending(path: "library.sqlite").path)
+        } catch {
+            fatalError("BookmarkX could not open its library at \(root.path): \(error)")
+        }
+        ThumbCache.shared.dir = thumbsDir
+        purgeTrash()
+        reload()
+
+        // Pick up work a previous run didn't finish: failed previews get another try.
+        try? db.run("UPDATE items SET enriched = 0 WHERE enriched = 2")
+        pumpPreviews()
+        Task { await analyzeBacklog(); await recolorIfNeeded() }
+    }
+
+    // MARK: Reading
+
+    func fileURL(_ item: Item) -> URL? {
+        item.fileName.map { filesDir.appending(path: $0) }
+    }
+
+    func reload() {
+        var params: [Any?] = []
+        var sql: String
+        let match = Self.ftsQuery(query)
+        if let match {
+            sql = "SELECT \(Self.columns) FROM items_fts JOIN items i ON i.id = items_fts.id WHERE items_fts MATCH ?"
+            params.append(match)
+        } else {
+            sql = "SELECT \(Self.columns) FROM items i WHERE 1=1"
+        }
+        if let filter {
+            sql += " AND i.kind = ?"
+            params.append(filter.rawValue)
+        }
+        if let folderFilter {
+            sql += " AND i.id IN (SELECT item_id FROM item_folders WHERE folder_id = ?)"
+            params.append(folderFilter)
+        }
+        sql += match != nil
+            ? " ORDER BY bm25(items_fts, 0.0, 10.0, 5.0, 1.0), i.created DESC"
+            : " ORDER BY i.created DESC"
+
+        items = (try? db.query(sql, params, map: Self.item(from:))) ?? []
+
+        var fresh: [ItemKind: Int] = [:]
+        let rows = (try? db.query("SELECT kind, count(*) FROM items GROUP BY kind") { ($0.string(0) ?? "", $0.int(1)) }) ?? []
+        for (kind, count) in rows {
+            if let k = ItemKind(rawValue: kind) { fresh[k] = count }
+        }
+        counts = fresh
+        total = fresh.values.reduce(0, +)
+
+        var usage: [String: (word: String, count: Int)] = [:]
+        let lists = (try? db.query("SELECT keywords FROM items WHERE keywords <> ''") { $0.string(0) ?? "" }) ?? []
+        for list in lists {
+            for word in Keywords.parse(list) {
+                let key = TextFold.fold(word)
+                usage[key] = (usage[key]?.word ?? word, (usage[key]?.count ?? 0) + 1)
+            }
+        }
+        topKeywords = usage.values.sorted { ($0.count, $1.word) > ($1.count, $0.word) }.map(\.word)
+
+        folders = (try? db.query("""
+            SELECT f.id, f.name, (SELECT count(*) FROM item_folders x JOIN items i ON i.id = x.item_id WHERE x.folder_id = f.id)
+            FROM folders f ORDER BY f.position, f.name
+            """) { Folder(id: $0.string(0) ?? "", name: $0.string(1) ?? "", count: $0.int(2)) }) ?? []
+        if let folderFilter, !folders.contains(where: { $0.id == folderFilter }) { self.folderFilter = nil }
+    }
+
+    // MARK: Folders
+
+    /// Creates a folder, or returns the one that already has this name.
+    @discardableResult
+    func createFolder(_ rawName: String) -> Folder? {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return nil }
+        if let existing = folders.first(where: { TextFold.fold($0.name) == TextFold.fold(name) }) { return existing }
+        let folder = Folder(id: UUID().uuidString, name: name)
+        try? db.run("INSERT INTO folders(id, name, position) VALUES(?, ?, ?)", [folder.id, name, folders.count])
+        reload()
+        return folder
+    }
+
+    func renameFolder(_ id: Folder.ID, to rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        try? db.run("UPDATE folders SET name = ? WHERE id = ?", [name, id])
+        reload()
+    }
+
+    /// Removes the folder only; the items in it stay in the library.
+    func deleteFolder(_ id: Folder.ID) {
+        try? db.run("DELETE FROM item_folders WHERE folder_id = ?", [id])
+        try? db.run("DELETE FROM folders WHERE id = ?", [id])
+        reload()
+    }
+
+    func setFolder(_ folderID: Folder.ID, contains: Bool, for itemIDs: [Item.ID]) {
+        try? db.exec("BEGIN")
+        for itemID in itemIDs {
+            if contains {
+                try? db.run("INSERT OR IGNORE INTO item_folders(item_id, folder_id) VALUES(?, ?)", [itemID, folderID])
+            } else {
+                try? db.run("DELETE FROM item_folders WHERE item_id = ? AND folder_id = ?", [itemID, folderID])
+            }
+        }
+        try? db.exec("COMMIT")
+        reload()
+    }
+
+    func addKeywords(_ words: [String], to itemIDs: [Item.ID]) {
+        guard !words.isEmpty else { return }
+        for id in itemIDs {
+            guard var item = item(id) else { continue }
+            let known = Set(item.keywords.map(TextFold.fold))
+            let fresh = words.filter { !known.contains(TextFold.fold($0)) }
+            guard !fresh.isEmpty else { continue }
+            item.keywords += fresh
+            save(item, reload: false)
+        }
+        reload()
+    }
+
+    /// Ids of items created by the most recent `add`, so the caller can file them into folders.
+    private(set) var lastAddedIDs: [Item.ID] = []
+    /// From the last collection added: pins that were already in the library (so they can still join its folder).
+    private(set) var lastKnownIDs: [Item.ID] = []
+
+    /// Keywords already in use that fit what is being typed, so the same idea keeps the same word.
+    /// `text` is the whole field; only the part after the last comma is matched.
+    func suggestions(for text: String, limit: Int = 5) -> [String] {
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        let typing = TextFold.fold(parts.last ?? "")
+        let used = Set(parts.dropLast().map(TextFold.fold))
+        return Array(topKeywords.lazy.filter { word in
+            let folded = TextFold.fold(word)
+            return !used.contains(folded) && folded != typing && (typing.isEmpty || folded.hasPrefix(typing))
+        }.prefix(limit))
+    }
+
+    /// Saves a link, or, if it is already here, adds the new keywords to it. Returns true when merged.
+    @discardableResult
+    func addLink(_ url: URL, title: String? = nil, keywords: [String]) -> Bool {
+        guard var existing = existingLink(url) else {
+            add(.url(url, title: title), keywords: keywords)
+            return false
+        }
+        let known = Set(existing.keywords.map(TextFold.fold))
+        existing.keywords += keywords.filter { !known.contains(TextFold.fold($0)) }
+        update(existing)
+        return true
+    }
+
+    func existingLink(_ url: URL) -> Item? {
+        (try? db.query("SELECT \(Self.columns) FROM items i WHERE i.kind = 'link' AND i.url = ? LIMIT 1",
+                       [url.absoluteString], map: Self.item(from:)))?.first
+    }
+
+    /// Background work (previews, OCR) lands in bursts; refresh the grid at most a few times a second.
+    private func scheduleReload() {
+        guard !reloadScheduled else { return }
+        reloadScheduled = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            reloadScheduled = false
+            reload()
+        }
+    }
+
+    /// A one-off search that leaves the main window's query alone. Empty text returns the newest items.
+    func search(_ text: String, limit: Int) -> [Item] {
+        if let match = Self.ftsQuery(text) {
+            return (try? db.query("""
+                SELECT \(Self.columns) FROM items_fts JOIN items i ON i.id = items_fts.id WHERE items_fts MATCH ?
+                ORDER BY bm25(items_fts, 0.0, 10.0, 5.0, 1.0), i.created DESC LIMIT ?
+                """, [match, limit], map: Self.item(from:))) ?? []
+        }
+        return (try? db.query("SELECT \(Self.columns) FROM items i ORDER BY i.created DESC LIMIT ?", [limit], map: Self.item(from:))) ?? []
+    }
+
+    private func item(_ id: String) -> Item? {
+        (try? db.query("SELECT \(Self.columns) FROM items i WHERE i.id = ?", [id], map: Self.item(from:)))?.first
+    }
+
+    private static func item(from r: Row) -> Item {
+        Item(
+            id: r.string(0) ?? "",
+            kind: ItemKind(rawValue: r.string(1) ?? "") ?? .file,
+            title: r.string(2) ?? "",
+            url: r.string(3),
+            fileName: r.string(4),
+            thumbName: r.string(5),
+            note: r.string(6) ?? "",
+            keywords: Keywords.parse(r.string(7) ?? ""),
+            createdAt: Date(timeIntervalSince1970: r.double(8) ?? 0),
+            aspect: r.double(9),
+            ocrText: r.string(10) ?? "",
+            labels: r.string(11) ?? "",
+            colors: r.string(12) ?? "",
+            folderIDs: (r.string(13) ?? "").split(separator: ",").map(String.init)
+        )
+    }
+
+    /// Every word the user typed must match, as a prefix: "ons gla" finds "onboarding glass".
+    static func ftsQuery(_ raw: String) -> String? {
+        let tokens = TextFold.fold(raw)
+            .split(whereSeparator: { !($0.isLetter || $0.isNumber) })
+            .map { "\"\($0)\"*" }
+        return tokens.isEmpty ? nil : tokens.joined(separator: " ")
+    }
+
+    // MARK: Writing
+
+    func add(_ capture: Capture, keywords: [String]) {
+        lastAddedIDs = []
+        lastKnownIDs = []
+        switch capture {
+        case .url(let url, let title):
+            var item = Item.new(.link, title: title ?? url.host ?? url.absoluteString, keywords: keywords)
+            item.url = url.absoluteString
+            save(item)
+            lastAddedIDs.append(item.id)
+            pumpPreviews()
+
+        case .image(let data):
+            var item = Item.new(.image, keywords: keywords)
+            let name = item.id + "." + Self.imageExtension(data)
+            guard (try? data.write(to: filesDir.appending(path: name))) != nil else { return }
+            item.fileName = name
+            save(item)
+            lastAddedIDs.append(item.id)
+            Task { await makeThumb(item.id) }
+
+        case .remoteImage(let src, let page, let title):
+            var item = Item.new(.image, title: title ?? "", keywords: keywords)
+            item.url = (page ?? src).absoluteString
+            save(item)
+            lastAddedIDs.append(item.id)
+            Task { await download(src, into: item.id) }
+
+        case .files(let urls):
+            for url in urls {
+                var isDir: ObjCBool = false
+                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                var item = Item.new(Self.kind(of: url), title: url.deletingPathExtension().lastPathComponent, keywords: keywords)
+                let ext = url.pathExtension.isEmpty ? "" : "." + url.pathExtension.lowercased()
+                let name = item.id + ext
+                guard (try? FileManager.default.copyItem(at: url, to: filesDir.appending(path: name))) != nil else { continue }
+                item.fileName = name
+                save(item)
+            lastAddedIDs.append(item.id)
+                Task { await makeThumb(item.id) }
+            }
+
+        case .collection(let pins, _):
+            // Images already saved from the same address are skipped, so a board can be
+            // saved again later and only the new pins come in.
+            try? db.exec("CREATE TABLE IF NOT EXISTS imported_sources(src TEXT PRIMARY KEY, item_id TEXT)")
+            let rows = (try? db.query("SELECT s.src, s.item_id FROM imported_sources s JOIN items i ON i.id = s.item_id") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+            var known = Dictionary(rows, uniquingKeysWith: { first, _ in first })
+            var queue: [(String, URL)] = []
+            try? db.exec("BEGIN")
+            for pin in pins {
+                if let existing = known[pin.image.absoluteString] {
+                    lastKnownIDs.append(existing)
+                    continue
+                }
+                var item = Item.new(.image, title: pin.title ?? "", keywords: keywords)
+                item.url = (pin.page ?? pin.image).absoluteString
+                save(item, reload: false)
+                try? db.run("INSERT OR REPLACE INTO imported_sources(src, item_id) VALUES(?, ?)", [pin.image.absoluteString, item.id])
+                known[pin.image.absoluteString] = item.id
+                lastAddedIDs.append(item.id)
+                queue.append((item.id, pin.image))
+            }
+            try? db.exec("COMMIT")
+            reload()
+            Task { await downloadAll(queue) }
+
+        case .text(let text):
+            var item = Item.new(.note, keywords: keywords)
+            item.note = text
+            save(item)
+            lastAddedIDs.append(item.id)
+        }
+    }
+
+    /// Adds bookmarks from a browser or an export file, skipping links already in the library.
+    func importBookmarks(_ bookmarks: [ImportedBookmark], foldersAsKeywords: Bool) -> (added: Int, skipped: Int) {
+        var known = Set((try? db.query("SELECT url FROM items WHERE url IS NOT NULL") { $0.string(0) ?? "" }) ?? [])
+        var added = 0, skipped = 0
+        try? db.exec("BEGIN")
+        for bookmark in bookmarks {
+            let key = bookmark.url.absoluteString
+            guard known.insert(key).inserted else { skipped += 1; continue }
+            let keywords = Keywords.parse(((foldersAsKeywords ? bookmark.folders : []) + bookmark.tags).joined(separator: ","))
+            var item = Item.new(.link, title: bookmark.title.isEmpty ? (bookmark.url.host ?? key) : bookmark.title, keywords: keywords)
+            item.url = key
+            if let date = bookmark.date { item.createdAt = date }
+            save(item, reload: false)
+            added += 1
+        }
+        try? db.exec("COMMIT")
+        reload()
+        pumpPreviews()
+        return (added, skipped)
+    }
+
+    // MARK: Backup
+
+    /// Writes the whole library (database, originals, thumbnails) into one file. Returns the item count.
+    func exportLibrary(to url: URL) async throws -> Int {
+        try db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+        try? FileManager.default.removeItem(at: url)
+        try await Backup.ditto(["-c", "-k", root.path, url.path])
+        return total
+    }
+
+    /// Writes one folder into a file a teammate can open: a small library holding only that folder.
+    func exportFolder(_ id: Folder.ID, to url: URL) async throws -> Int {
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appending(path: "markx-share-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? fm.removeItem(at: staging) }
+        try fm.createDirectory(at: staging.appending(path: "files"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: staging.appending(path: "thumbs"), withIntermediateDirectories: true)
+        try db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+        try fm.copyItem(at: root.appending(path: "library.sqlite"), to: staging.appending(path: "library.sqlite"))
+
+        var shared: [Item] = []
+        do {
+            let copy = try Database(path: staging.appending(path: "library.sqlite").path)
+            try copy.run("DELETE FROM items WHERE id NOT IN (SELECT item_id FROM item_folders WHERE folder_id = ?)", [id])
+            try copy.exec("DELETE FROM items_fts WHERE id NOT IN (SELECT id FROM items)")
+            try copy.run("DELETE FROM folders WHERE id <> ?", [id])
+            try copy.run("DELETE FROM item_folders WHERE folder_id <> ?", [id])
+            shared = try copy.query("SELECT \(Self.columns) FROM items i", map: Self.item(from:))
+            try copy.exec("PRAGMA journal_mode = DELETE;")
+            try copy.exec("VACUUM;")
+        }
+        for item in shared {
+            if let name = item.fileName { try? fm.copyItem(at: filesDir.appending(path: name), to: staging.appending(path: "files/\(name)")) }
+            if let name = item.thumbName { try? fm.copyItem(at: thumbsDir.appending(path: name), to: staging.appending(path: "thumbs/\(name)")) }
+        }
+        try? fm.removeItem(at: url)
+        try await Backup.ditto(["-c", "-k", staging.path, url.path])
+        return shared.count
+    }
+
+    /// Unpacks a shared folder or a backup so it can be looked through before anything is imported.
+    func openPackage(_ url: URL) async throws -> SharedPackage {
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appending(path: "bookmarkx-import-\(UUID().uuidString)", directoryHint: .isDirectory)
+        do {
+            try await Backup.ditto(["-x", "-k", url.path, staging.path])
+            let dbFile = staging.appending(path: "library.sqlite")
+            guard fm.fileExists(atPath: dbFile.path) else { throw Backup.Failure(description: "library.sqlite yok") }
+            let source = try Database(path: dbFile.path)
+            let items = try source.query("SELECT \(Self.columns) FROM items i ORDER BY i.created DESC", map: Self.item(from:))
+            let folders = (try? source.query("SELECT name FROM folders ORDER BY position") { $0.string(0) ?? "" }) ?? []
+            let name = folders.count == 1 ? folders[0] : url.deletingPathExtension().lastPathComponent
+            return SharedPackage(staging: staging, name: name, isFolder: folders.count == 1, items: items)
+        } catch {
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+    }
+
+    /// True when this library already has the item (same id, or the same link).
+    func has(_ item: Item) -> Bool {
+        let byID = ((try? db.query("SELECT count(*) FROM items WHERE id = ?", [item.id]) { $0.int(0) })?.first ?? 0) > 0
+        if byID { return true }
+        guard item.kind == .link, let link = item.url else { return false }
+        return ((try? db.query("SELECT count(*) FROM items WHERE kind = 'link' AND url = ?", [link]) { $0.int(0) })?.first ?? 0) > 0
+    }
+
+    /// Merges a backup into this library: nothing here is removed, items already present are skipped.
+    func importLibrary(from url: URL) async throws -> (added: Int, skipped: Int) {
+        let package = try await openPackage(url)
+        defer { package.discard() }
+        return try importPackage(package, only: nil)
+    }
+
+    /// Takes the chosen items (or all of them) out of an unpacked package.
+    func importPackage(_ package: SharedPackage, only chosen: Set<Item.ID>?) throws -> (added: Int, skipped: Int) {
+        let fm = FileManager.default
+        let staging = package.staging
+        let source = try Database(path: staging.appending(path: "library.sqlite").path)
+        let incoming = try source.query("SELECT \(Self.columns),i.analyzed,i.enriched FROM items i ORDER BY i.created") {
+            (Self.item(from: $0), $0.int(14), $0.int(15))
+        }.filter { chosen?.contains($0.0.id) ?? true }
+        var knownIDs = Set(try db.query("SELECT id FROM items") { $0.string(0) ?? "" })
+        var knownLinks = Set(try db.query("SELECT url FROM items WHERE kind = 'link' AND url IS NOT NULL") { $0.string(0) ?? "" })
+
+        var added = 0, skipped = 0
+        let wanted = Set(incoming.map(\.0.id))
+        try db.exec("BEGIN")
+        for (item, analyzed, enriched) in incoming {
+            if knownIDs.contains(item.id) || (item.kind == .link && item.url.map(knownLinks.contains) == true) {
+                skipped += 1
+                continue
+            }
+            if let name = item.fileName {
+                try? fm.copyItem(at: staging.appending(path: "files/\(name)"), to: filesDir.appending(path: name))
+            }
+            if let name = item.thumbName {
+                try? fm.copyItem(at: staging.appending(path: "thumbs/\(name)"), to: thumbsDir.appending(path: name))
+            }
+            save(item, reload: false)
+            try db.run("UPDATE items SET analyzed = ?, enriched = ? WHERE id = ?", [analyzed, enriched, item.id])
+            knownIDs.insert(item.id)
+            if item.kind == .link, let link = item.url { knownLinks.insert(link) }
+            added += 1
+        }
+        // Folders travel with the backup; ones with the same name are merged.
+        var folderMap: [String: String] = [:]
+        let sourceFolders = (try? source.query("SELECT id, name FROM folders ORDER BY position") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        let existingFolders = (try? db.query("SELECT id, name FROM folders") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        for (id, name) in sourceFolders {
+            if let match = existingFolders.first(where: { TextFold.fold($0.1) == TextFold.fold(name) }) {
+                folderMap[id] = match.0
+            } else {
+                try db.run("INSERT OR IGNORE INTO folders(id, name, position) VALUES(?, ?, ?)", [id, name, existingFolders.count + folderMap.count])
+                folderMap[id] = id
+            }
+        }
+        let links = (try? source.query("SELECT item_id, folder_id FROM item_folders") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        for (itemID, folderID) in links where wanted.contains(itemID) && knownIDs.contains(itemID) {
+            if let target = folderMap[folderID] {
+                try db.run("INSERT OR IGNORE INTO item_folders(item_id, folder_id) VALUES(?, ?)", [itemID, target])
+            }
+        }
+        try db.exec("COMMIT")
+        reload()
+        pumpPreviews()
+        return (added, skipped)
+    }
+
+    func update(_ item: Item) { save(item) }
+
+    private var trashDir: URL { root.appending(path: "trash", directoryHint: .isDirectory) }
+
+    /// Removes items but keeps their files aside, so the delete can be undone for a few seconds.
+    func delete(_ item: Item) { delete([item]) }
+
+    func delete(_ items: [Item]) {
+        guard !items.isEmpty else { return }
+        let fm = FileManager.default
+        purgeTrash()
+        try? fm.createDirectory(at: trashDir, withIntermediateDirectories: true)
+        try? db.exec("BEGIN")
+        for item in items {
+            if let file = fileURL(item) { try? fm.moveItem(at: file, to: trashDir.appending(path: file.lastPathComponent)) }
+            if let thumb = item.thumbName { try? fm.moveItem(at: thumbsDir.appending(path: thumb), to: trashDir.appending(path: thumb)) }
+            try? db.run("DELETE FROM items WHERE id = ?", [item.id])
+            try? db.run("DELETE FROM items_fts WHERE id = ?", [item.id])
+            try? db.run("DELETE FROM item_folders WHERE item_id = ?", [item.id])
+        }
+        try? db.exec("COMMIT")
+        deletedBatch = items
+        deleteToken = UUID()
+        reload()
+    }
+
+    func undoDelete() {
+        guard !deletedBatch.isEmpty else { return }
+        let fm = FileManager.default
+        let items = deletedBatch
+        deletedBatch = []
+        for item in items {
+            if let name = item.fileName { try? fm.moveItem(at: trashDir.appending(path: name), to: filesDir.appending(path: name)) }
+            if let name = item.thumbName { try? fm.moveItem(at: trashDir.appending(path: name), to: thumbsDir.appending(path: name)) }
+            save(item, reload: false)
+            // It was already read and previewed once; don't queue that work again.
+            try? db.run("UPDATE items SET analyzed = 1, enriched = 1 WHERE id = ?", [item.id])
+            for folder in item.folderIDs {
+                try? db.run("INSERT OR IGNORE INTO item_folders(item_id, folder_id) VALUES(?, ?)", [item.id, folder])
+            }
+        }
+        reload()
+    }
+
+    /// Called when the undo window closes: the delete becomes final.
+    func forgetDeleted(_ token: UUID) {
+        guard deleteToken == token else { return }
+        deletedBatch = []
+        purgeTrash()
+    }
+
+    private func purgeTrash() {
+        try? FileManager.default.removeItem(at: trashDir)
+    }
+
+    private func save(_ item: Item, reload: Bool = true) {
+        let now = Date().timeIntervalSince1970
+        let keywords = Keywords.join(item.keywords)
+        do {
+            try db.run("""
+                INSERT INTO items(id,kind,title,url,file,thumb,note,keywords,created,updated,aspect,ocr,labels,colors)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,url=excluded.url,
+                    file=excluded.file,thumb=excluded.thumb,note=excluded.note,keywords=excluded.keywords,
+                    updated=excluded.updated,aspect=excluded.aspect,ocr=excluded.ocr,labels=excluded.labels,colors=excluded.colors
+                """,
+                [item.id, item.kind.rawValue, item.title, item.url, item.fileName, item.thumbName,
+                 item.note, keywords, item.createdAt.timeIntervalSince1970, now, item.aspect,
+                 item.ocrText, item.labels, item.colors])
+            try db.run("DELETE FROM items_fts WHERE id = ?", [item.id])
+            let body = [item.url ?? "", item.note, item.ocrText, item.labels, ColorNames.searchWords(item.colors)].joined(separator: " ")
+            try db.run("INSERT INTO items_fts(id,keywords,title,body) VALUES(?,?,?,?)",
+                       [item.id, TextFold.fold(keywords), TextFold.fold(item.title), TextFold.fold(body)])
+        } catch {
+            NSLog("BookmarkX save failed: \(error)")
+        }
+        if reload { self.reload() }
+    }
+
+    // MARK: Thumbnails
+
+    private func makeThumb(_ id: String) async {
+        guard let item = item(id), let src = fileURL(item) else { return }
+        let dst = thumbsDir.appending(path: id + ".jpg")
+        let kind = item.kind
+        let aspect: Double? = await Task.detached(priority: .userInitiated) {
+            if kind == .image, let source = CGImageSourceCreateWithURL(src as CFURL, nil),
+               let a = Self.writeThumb(from: source, to: dst) {
+                return a
+            }
+            let request = QLThumbnailGenerator.Request(
+                fileAt: src, size: CGSize(width: 800, height: 800), scale: 2, representationTypes: .thumbnail)
+            if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: request) {
+                return Self.writeJPEG(rep.cgImage, to: dst)
+            }
+            return nil
+        }.value
+        guard let aspect, var fresh = self.item(id) else { return }
+        fresh.thumbName = id + ".jpg"
+        fresh.aspect = aspect
+        save(fresh, reload: false)
+        scheduleReload()
+        await analyze(id)
+    }
+
+    /// Fetches an image the browser extension pointed at. If it can't be fetched, the item stays as a link.
+    /// A whole board at once: a few at a time, so neither the network nor the grid is flooded.
+    private func downloadAll(_ queue: [(String, URL)]) async {
+        var index = 0
+        while index < queue.count {
+            let batch = queue[index..<min(index + 4, queue.count)]
+            await withTaskGroup(of: Void.self) { group in
+                for (id, src) in batch { group.addTask { await self.download(src, into: id) } }
+            }
+            index += 4
+        }
+    }
+
+    private func download(_ src: URL, into id: String) async {
+        var request = URLRequest(url: src, timeoutInterval: 30)
+        request.setValue("Mozilla/5.0 (Macintosh) BookmarkX", forHTTPHeaderField: "User-Agent")
+        let data = try? await URLSession.shared.data(for: request).0
+        guard var fresh = item(id) else { return }
+        if let data, CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil {
+            let name = id + "." + Self.imageExtension(data)
+            if (try? data.write(to: filesDir.appending(path: name))) != nil {
+                fresh.fileName = name
+                save(fresh, reload: false)
+                await makeThumb(id)
+                return
+            }
+        }
+        fresh.kind = .link
+        save(fresh)
+        pumpPreviews()
+    }
+
+    // MARK: Link previews
+
+    /// Keeps a few link previews loading at a time until none are left.
+    private func pumpPreviews() {
+        pendingPreviews = (try? db.query("SELECT count(*) FROM items WHERE kind='link' AND enriched=0") { $0.int(0) })?.first ?? 0
+        guard enriching.count < Self.maxConcurrentPreviews else { return }
+        let waiting = (try? db.query(
+            "SELECT id, url FROM items WHERE kind='link' AND enriched=0 AND url IS NOT NULL ORDER BY created DESC LIMIT 12"
+        ) { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+
+        for (id, urlString) in waiting where !enriching.contains(id) {
+            guard enriching.count < Self.maxConcurrentPreviews else { break }
+            enriching.insert(id)
+            Task {
+                var ok = false
+                if let url = URL(string: urlString) { ok = await enrichLink(id, url: url) }
+                try? db.run("UPDATE items SET enriched = ? WHERE id = ?", [ok ? 1 : 2, id])
+                enriching.remove(id)
+                pumpPreviews()
+            }
+        }
+    }
+
+    private func enrichLink(_ id: String, url: URL) async -> Bool {
+        let provider = LPMetadataProvider()
+        provider.timeout = 15
+        guard let meta = try? await provider.startFetchingMetadata(for: url) else { return false }
+        let title = meta.title
+        let dst = thumbsDir.appending(path: id + ".jpg")
+        var aspect: Double?
+        if let imageProvider = meta.imageProvider,
+           let data = await Self.loadImageData(imageProvider),
+           let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            aspect = Self.writeThumb(from: source, to: dst)
+        }
+        guard var fresh = item(id) else { return true }
+        // Keep a title the user (or their browser bookmark) already gave it.
+        let placeholder = fresh.title.isEmpty || fresh.title == url.host || fresh.title == url.absoluteString
+        if placeholder, let title, !title.isEmpty { fresh.title = title }
+        if let aspect {
+            fresh.thumbName = id + ".jpg"
+            fresh.aspect = aspect
+        }
+        save(fresh, reload: false)
+        scheduleReload()
+        if aspect != nil { await analyze(id) }
+        return true
+    }
+
+    // MARK: OCR & labels
+
+    private func analyze(_ id: String) async {
+        guard let item = item(id) else { return }
+        let source = item.kind == .image ? fileURL(item) : item.thumbName.map { thumbsDir.appending(path: $0) }
+        guard let source else { return }
+        // Colours come from the thumbnail: it is small and exists for links too.
+        let colorSource = item.thumbName.map { thumbsDir.appending(path: $0) } ?? source
+        let (result, colors) = await Task.detached(priority: .utility) {
+            (ImageAnalyzer.analyze(source), ColorNames.dominant(in: colorSource))
+        }.value
+        try? db.run("UPDATE items SET analyzed = 1 WHERE id = ?", [id])
+        guard var fresh = self.item(id), !(result.text.isEmpty && result.labels.isEmpty && colors.isEmpty) else { return }
+        fresh.ocrText = result.text
+        fresh.labels = result.labels
+        fresh.colors = colors
+        save(fresh, reload: false)
+        scheduleReload()
+    }
+
+    /// Colour naming changed: name the colours of everything already saved again, once.
+    private func recolorIfNeeded() async {
+        let version = "2"
+        try? db.exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        let done = (try? db.query("SELECT value FROM meta WHERE key = 'colors'") { $0.string(0) ?? "" })?.first
+        guard done != version else { return }
+        let ids = (try? db.query("SELECT id FROM items WHERE analyzed = 1 AND thumb IS NOT NULL") { $0.string(0) ?? "" }) ?? []
+        for id in ids {
+            guard let item = item(id), let thumb = item.thumbName else { continue }
+            let url = thumbsDir.appending(path: thumb)
+            let colors = await Task.detached(priority: .utility) { ColorNames.dominant(in: url) }.value
+            guard var fresh = self.item(id), fresh.colors != colors else { continue }
+            fresh.colors = colors
+            save(fresh, reload: false)
+        }
+        try? db.run("INSERT OR REPLACE INTO meta(key, value) VALUES('colors', ?)", [version])
+        scheduleReload()
+    }
+
+    private func analyzeBacklog() async {
+        let ids = (try? db.query("SELECT id FROM items WHERE analyzed = 0 AND thumb IS NOT NULL") { $0.string(0) ?? "" }) ?? []
+        for id in ids { await analyze(id) }
+    }
+
+    // MARK: Helpers
+
+    nonisolated static func loadImageData(_ provider: NSItemProvider) async -> Data? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                continuation.resume(returning: data)
+            }
+        }
+    }
+
+    nonisolated static func writeThumb(from source: CGImageSource, to dst: URL) -> Double? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1000,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return writeJPEG(cg, to: dst)
+    }
+
+    nonisolated static func writeJPEG(_ cg: CGImage, to dst: URL) -> Double? {
+        guard cg.height > 0,
+              let dest = CGImageDestinationCreateWithURL(dst as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return Double(cg.width) / Double(cg.height)
+    }
+
+    private static func imageExtension(_ data: Data) -> String {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let type = CGImageSourceGetType(source),
+              let ext = UTType(type as String)?.preferredFilenameExtension
+        else { return "png" }
+        return ext
+    }
+
+    private static func kind(of url: URL) -> ItemKind {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return .file }
+        if type.conforms(to: .image) { return .image }
+        if type.conforms(to: .movie) || type.conforms(to: .video) { return .video }
+        return .file
+    }
+}
+
+final class ThumbCache {
+    static let shared = ThumbCache()
+    var dir: URL?
+    private let cache = NSCache<NSString, NSImage>()
+
+    func image(named name: String?) -> NSImage? {
+        guard let name, let dir else { return nil }
+        if let cached = cache.object(forKey: name as NSString) { return cached }
+        guard let image = NSImage(contentsOf: dir.appending(path: name)) else { return nil }
+        cache.setObject(image, forKey: name as NSString)
+        return image
+    }
+}

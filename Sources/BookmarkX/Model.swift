@@ -1,0 +1,177 @@
+import Foundation
+import SwiftUI
+
+extension ItemKind {
+    var tint: Color {
+        switch self {
+        case .link: return Color(red: 0.45, green: 0.68, blue: 1.0)
+        case .image: return Color(red: 1.0, green: 0.5, blue: 0.7)
+        case .video: return Color(red: 0.75, green: 0.6, blue: 1.0)
+        case .note: return Color(red: 1.0, green: 0.8, blue: 0.4)
+        case .file: return Color(white: 0.7)
+        }
+    }
+}
+
+enum ItemKind: String, CaseIterable, Identifiable {
+    case link, image, video, note, file
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .link: return "Linkler"
+        case .image: return "Görseller"
+        case .video: return "Videolar"
+        case .note: return "Notlar"
+        case .file: return "Dosyalar"
+        }
+    }
+
+    var singular: String {
+        switch self {
+        case .link: return "Link"
+        case .image: return "Görsel"
+        case .video: return "Video"
+        case .note: return "Not"
+        case .file: return "Dosya"
+        }
+    }
+
+    /// Icon used in the filter bar.
+    var barSymbol: String {
+        switch self {
+        case .link: return "link"
+        case .image: return "photo"
+        case .video: return "play.rectangle"
+        case .note: return "note.text"
+        case .file: return "doc"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .link: return "link"
+        case .image: return "photo"
+        case .video: return "play.fill"
+        case .note: return "text.alignleft"
+        case .file: return "doc"
+        }
+    }
+}
+
+struct Folder: Identifiable, Hashable {
+    var id: String
+    var name: String
+    var count = 0
+}
+
+struct Item: Identifiable, Hashable {
+    var id: String
+    var kind: ItemKind
+    var title: String
+    var url: String?
+    var fileName: String?
+    var thumbName: String?
+    var note: String
+    var keywords: [String]
+    var createdAt: Date
+    var aspect: Double?
+    /// Text read from the image (OCR) and what the image appears to show. Both are searchable.
+    var ocrText = ""
+    var labels = ""
+    /// Dominant colour names, comma-separated ("kırmızı, siyah").
+    var colors = ""
+    /// Folders this item is filed in. Optional, and an item can sit in several.
+    var folderIDs: [String] = []
+
+    static func new(_ kind: ItemKind, title: String = "", keywords: [String] = []) -> Item {
+        Item(id: UUID().uuidString, kind: kind, title: title, url: nil, fileName: nil,
+             thumbName: nil, note: "", keywords: keywords, createdAt: Date(), aspect: nil)
+    }
+
+    var host: String? {
+        guard let url, let host = URL(string: url)?.host else { return nil }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        if !keywords.isEmpty { return keywords.joined(separator: ", ") }
+        if let host { return host }
+        if kind == .note { return String(note.prefix(60)) }
+        return kind.singular
+    }
+
+    /// Aspect ratio (w/h) used to lay the card out before/without a thumbnail.
+    var layoutAspect: Double {
+        if thumbName != nil, let aspect { return max(0.45, min(aspect, 2.6)) }
+        return kind == .note ? 1.25 : 1.6
+    }
+}
+
+/// Something the user is about to save.
+enum Capture {
+    case url(URL, title: String? = nil)
+    case image(Data)
+    /// An image on the web (from the browser extension); `page` is where it was found.
+    case remoteImage(URL, page: URL?, title: String?)
+    case files([URL])
+    case text(String)
+    /// Every image on a page at once (a Pinterest board, a Cosmos collection), from the browser extension.
+    case collection([Pin], source: String)
+}
+
+/// One image in a collection, with the page it links to.
+struct Pin {
+    var image: URL
+    var page: URL?
+    var title: String?
+}
+
+enum Keywords {
+    static func parse(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text.split(whereSeparator: { $0 == "," || $0 == "\n" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+
+    static func join(_ keywords: [String]) -> String { keywords.joined(separator: ", ") }
+}
+
+enum TextFold {
+    /// Lowercases and strips diacritics so "Işık", "isik" and "IŞIK" all match.
+    static func fold(_ s: String) -> String {
+        s.replacingOccurrences(of: "ı", with: "i")
+            .replacingOccurrences(of: "İ", with: "i")
+            .folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    static func detectURL(_ raw: String) -> URL? {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, s.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
+        if s.hasPrefix("http://") || s.hasPrefix("https://") {
+            return URL(string: s).flatMap { $0.host != nil ? $0 : nil }
+        }
+        if s.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}([/?#].*)?$"#, options: .regularExpression) != nil {
+            return URL(string: "https://" + s)
+        }
+        return nil
+    }
+}
+
+/// "3 dk. önce" in Turkish; anything in the last minute is just "şimdi".
+enum RelativeTime {
+    private static let formatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: "tr_TR")
+        formatter.unitsStyle = .short
+        return formatter
+    }()
+
+    static func text(_ date: Date) -> String {
+        let now = Date()
+        return now.timeIntervalSince(date) < 60 ? "şimdi" : formatter.localizedString(for: date, relativeTo: now)
+    }
+}
