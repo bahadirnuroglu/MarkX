@@ -368,7 +368,7 @@ struct IntroView: View {
                 LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.18),
                                        .init(color: .black, location: 0.82), .init(color: .clear, location: 1)],
                                startPoint: .leading, endPoint: .trailing)
-                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.26),
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0.06), .init(color: .black, location: 0.46),
                                                  .init(color: .black, location: 0.86), .init(color: .clear, location: 1)],
                                          startPoint: .top, endPoint: .bottom))
             )
