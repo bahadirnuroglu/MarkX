@@ -20,9 +20,9 @@ struct MainView: View {
     @State private var selectedID: Item.ID?
     /// The opening film: once on a new install, and again from the menu.
     /// The launch film (and its wave) has played; the introduction itself is on.
-    @State private var filmDone = LaunchFilm.movie == nil || CommandLine.arguments.contains("--intro-at")
+    @State private var filmDone = LaunchFilm.movie == nil || CommandLine.arguments.contains("--intro-at") || CommandLine.arguments.contains("--intro-step")
     @State private var showIntro = !UserDefaults.standard.bool(forKey: IntroView.seenKey)
-        || CommandLine.arguments.contains("--intro") || CommandLine.arguments.contains("--intro-at")
+        || CommandLine.arguments.contains("--intro") || CommandLine.arguments.contains("--intro-at") || CommandLine.arguments.contains("--intro-step")
     /// Which way the viewer last stepped (-1 back, 1 forward, 0 just opened), so the next item comes in from that side.
     @State private var stepDirection = 0
     /// Items picked with ⌘-click / ⇧-click for an action on all of them.
@@ -106,7 +106,7 @@ struct MainView: View {
                     Color.black.ignoresSafeArea()
                     if filmDone {
                         // The film ends on black; the introduction's own logo scene is skipped.
-                        IntroView(startAt: LaunchFilm.movie == nil ? 0 : IntroView.handover) {
+                        IntroView {
                             UserDefaults.standard.set(true, forKey: IntroView.seenKey)
                             withAnimation(.easeInOut(duration: 0.7)) { showIntro = false }
                             bar.focusTick += 1

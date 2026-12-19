@@ -1,76 +1,146 @@
 import AppKit
 import SwiftUI
 
-/// The first thing a new install shows: a short film, drawn live, of what MarkX is for.
-/// Everything is a function of the seconds since it began, so it plays the same every time.
+/// What a new install shows after the launch film: three short screens, one idea each.
+/// A line of words, and under it the thing itself happening, small and looping. You go through
+/// at your own pace (Return or the button), or skip (Esc).
 struct IntroView: View {
-    /// Where in the story to begin (seconds). The launch film hands over mid-way, after its own logo.
-    var startAt = 0.0
-    /// Hold on one moment and do nothing else: used to draw the frame the launch wave uncovers.
-    var heldAt: Double?
     let onFinish: () -> Void
-
-    /// Where the story starts after the launch film: past its own logo scene, as the cards begin to arrive.
-    static let handover = 3.4
 
     static let seenKey = "intro.seen"
     static let show = Notification.Name("markx.intro.show")
 
-    @State private var start = Date()
+    @ObservedObject private var shortcuts = Shortcuts.shared
+    @State private var step = 0
+    @State private var forward = true
+    @State private var began = Date()
     @State private var keyMonitor: Any?
-    /// Debug: `--intro-at <seconds>` holds the film on one moment.
-    private static let debugHold: Double? = {
-        guard let i = CommandLine.arguments.firstIndex(of: "--intro-at") else { return nil }
-        return CommandLine.arguments.dropFirst(i + 1).first.flatMap(Double.init)
-    }()
-    private var frozen: Double? { heldAt ?? Self.debugHold }
+
+    /// Debug: `--intro-step <n>` starts on that screen, `--intro-at <seconds>` holds its loop on one moment.
+    private static let debugStep: Int? = value(after: "--intro-step").flatMap { Int($0) }
+    private static let debugHold: Double? = value(after: "--intro-at").flatMap { Double($0) }
+    private static func value(after flag: String) -> String? {
+        let args = CommandLine.arguments
+        return args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
+    }
+
+    private struct Page {
+        let title: String
+        let line: String
+    }
+
+    private var pages: [Page] {
+        [
+            Page(title: "Gördüğünü kaydet.", line: "Link, görsel, ekran görüntüsü. Bırak ya da yapıştır, bir kelime yaz."),
+            Page(title: "Bir kelimeyle bul.", line: "Yazdığın kelimeyle, rengiyle ya da görseldeki yazıyla."),
+            Page(title: "Her yerden.", line: "Hangi uygulamada olursan ol, \(shortcuts.display(.bar)) çubuğu açar."),
+        ]
+    }
 
     var body: some View {
-        TimelineView(.animation(paused: frozen != nil)) { context in
-            let t = frozen ?? context.date.timeIntervalSince(start)
-            GeometryReader { geo in
-                ZStack {
-                    Color.black
-                    RadialGradient(colors: [Color(white: 0.16), .clear], center: .center,
-                                   startRadius: 0, endRadius: max(geo.size.width, geo.size.height) * 0.7)
-                        .opacity(Self.window(t, 2.0, 99, fade: 2.5))
+        GeometryReader { geo in
+            let fit = min(1, min(geo.size.width / 980, geo.size.height / 700))
+            ZStack {
+                Color.black
+                // The film ends on black; this is the same dark, with the faintest lift in the middle.
+                RadialGradient(colors: [Color(white: 0.105), .black], center: .center,
+                               startRadius: 0, endRadius: max(geo.size.width, geo.size.height) * 0.62)
 
-                    globe(t, size: geo.size)
-                    // Headroom for the words: the cards sink into the dark toward the top.
-                    LinearGradient(colors: [.black.opacity(0.92), .black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: geo.size.height * 0.42)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .opacity(Self.window(t, 4.0, 17.2, fade: 1.0))
-                        .allowsHitTesting(false)
-                    wordmark(t)
-                    caption("Gördüğünü kaydet.", t, 4.8, 8.8, size: geo.size)
-                    caption("Bir kelimeyle bul.", t, 9.4, 13.4, size: geo.size)
-                    searchBar(t, size: geo.size)
-                    keys(t)
-                    caption("Her yerden.", t, 13.9, 17.2, size: geo.size)
-                    // The edges fall off into the dark, like a lens.
-                    RadialGradient(colors: [.clear, .black.opacity(0.55)], center: .center,
-                                   startRadius: min(geo.size.width, geo.size.height) * 0.45,
-                                   endRadius: max(geo.size.width, geo.size.height) * 0.75)
-                        .allowsHitTesting(false)
-                    ending(t)
-                    skip(t)
+                VStack(spacing: 0) {
+                    HStack {
+                        Wordmark().frame(height: 13).opacity(0.55)
+                        Spacer()
+                        Button("Geç", action: onFinish)
+                            .buttonStyle(.plain)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .contentShape(Rectangle())
+                            .help("Tanıtımı geç (esc)")
+                    }
+                    .padding(.horizontal, 30)
+                    .padding(.top, 34)
+
+                    Spacer(minLength: 16)
+
+                    // One screen at a time: the words, then the thing itself.
+                    VStack(spacing: 0) {
+                        Text(pages[step].title)
+                            .font(.system(size: 52 * fit, weight: .semibold))
+                            .kerning(-1.4)
+                            .foregroundStyle(.white)
+                        Text(pages[step].line)
+                            .font(.system(size: 17 * fit))
+                            .foregroundStyle(.white.opacity(0.55))
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 14 * fit)
+                        TimelineView(.animation(paused: Self.debugHold != nil)) { context in
+                            let t = Self.debugHold ?? context.date.timeIntervalSince(began)
+                            demo(step, t)
+                                .frame(width: 640, height: 290)
+                                .scaleEffect(fit)
+                                .frame(width: 640 * fit, height: 290 * fit)
+                        }
+                        .padding(.top, 34 * fit)
+                    }
+                    .id(step)
+                    .transition(.asymmetric(
+                        insertion: .opacity.combined(with: .offset(x: forward ? 36 : -36)),
+                        removal: .opacity.combined(with: .offset(x: forward ? -36 : 36))))
+
+                    Spacer(minLength: 16)
+
+                    VStack(spacing: 22) {
+                        HStack(spacing: 7) {
+                            ForEach(pages.indices, id: \.self) { index in
+                                Capsule()
+                                    .fill(Color.white.opacity(index == step ? 0.95 : 0.25))
+                                    .frame(width: index == step ? 22 : 6, height: 6)
+                                    .contentShape(Rectangle().inset(by: -8))
+                                    .onTapGesture { go(to: index) }
+                            }
+                        }
+                        Button(action: next) {
+                            HStack(spacing: 8) {
+                                Text(step == pages.count - 1 ? "Başla" : "Devam")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text("↵").font(.system(size: 13, weight: .semibold)).opacity(0.4)
+                            }
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 30)
+                            .frame(height: 46)
+                            .background(Capsule().fill(Color.white))
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.pressable)
+                        .hoverLift(scale: 1.03)
+                        // Said once, quietly, on the way out.
+                        Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(step == pages.count - 1 ? 0.4 : 0))
+                    }
+                    .padding(.bottom, 34)
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
             }
+            .animation(.spring(response: 0.5, dampingFraction: 0.86), value: step)
         }
         .ignoresSafeArea()
         .onAppear {
-            start = Date().addingTimeInterval(-startAt)
-            guard heldAt == nil else { return }
+            step = min(pages.count - 1, max(0, Self.debugStep ?? 0))
+            began = Date()
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                // Esc skips; Return starts once the button is there. Nothing else reaches the library behind.
-                // (The floating bar is its own panel and keeps working.)
+                // Return and → go on, ← goes back, Esc skips. Nothing else reaches the library behind.
+                // (The floating bar is its own panel and keeps working, so the shortcut can be tried.)
                 guard !(event.window is NSPanel) else { return event }
                 if event.modifierFlags.contains(.command) { return event }
-                if event.keyCode == 53 { onFinish() }
-                if event.keyCode == 36, Date().timeIntervalSince(start) > Self.endAt { onFinish() }
+                switch event.keyCode {
+                case 53: onFinish()
+                case 36, 76, 124, 49: next()
+                case 123: go(to: step - 1)
+                default: break
+                }
                 return nil
             }
         }
@@ -80,307 +150,193 @@ struct IntroView: View {
         }
     }
 
-    private static let endAt = 17.6
+    private func next() {
+        if step >= pages.count - 1 { onFinish() } else { go(to: step + 1) }
+    }
 
-    // MARK: Timing helpers
+    private func go(to index: Int) {
+        guard pages.indices.contains(index), index != step else { return }
+        forward = index > step
+        began = Date()
+        step = index
+    }
+
+    // MARK: Timing
 
     /// 0 → 1 between `a` and `b`, eased.
-    static func ramp(_ t: Double, _ a: Double, _ b: Double) -> Double {
+    private static func ramp(_ t: Double, _ a: Double, _ b: Double) -> Double {
         let x = min(1, max(0, (t - a) / (b - a)))
         return x * x * (3 - 2 * x)
     }
 
-    /// 1 between `from` and `to`, fading in and out over `fade` seconds.
-    static func window(_ t: Double, _ from: Double, _ to: Double, fade: Double = 0.6) -> Double {
+    /// 1 between `from` and `to`, fading in and out.
+    private static func window(_ t: Double, _ from: Double, _ to: Double, fade: Double = 0.3) -> Double {
         ramp(t, from, from + fade) * (1 - ramp(t, to - fade, to))
     }
 
-    /// Overshoots a little past 1 and settles: for things that pop in.
-    static func pop(_ t: Double, _ a: Double, _ duration: Double = 0.55) -> Double {
+    /// Overshoots a little and settles: for things that land.
+    private static func pop(_ t: Double, _ a: Double, _ duration: Double = 0.5) -> Double {
         let x = min(1, max(0, (t - a) / duration))
         let c1 = 1.70158, c3 = c1 + 1
         return 1 + c3 * pow(x - 1, 3) + c1 * pow(x - 1, 2)
     }
 
-    // MARK: Scenes
-
-    private func wordmark(_ t: Double) -> some View {
-        let shown = Self.window(t, 0.5, 3.8, fade: 1.1)
-        return Wordmark()
-            .frame(height: 60)
-            .opacity(shown)
-            .blur(radius: (1 - shown) * 18)
-            // A slow push in the whole time it is up.
-            .scaleEffect(0.9 + 0.14 * min(1, max(0, (t - 0.5) / 3.3)))
+    private static func typed(_ text: String, _ t: Double, from: Double, to: Double) -> String {
+        let shown = Int((Double(text.count) * min(1, max(0, (t - from) / (to - from)))).rounded(.down))
+        return String(text.prefix(shown))
     }
 
-    /// One short line, big, and nothing else.
-    private func caption(_ title: String, _ t: Double, _ from: Double, _ to: Double, size: CGSize) -> some View {
-        let shown = Self.window(t, from, to, fade: 0.9)
-        let life = min(1, max(0, (t - from) / (to - from)))
-        return Text(title)
-            .font(.system(size: min(64, max(40, size.width * 0.05)), weight: .semibold))
-            .kerning(-1.2)
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.9), radius: 24)
-            .opacity(shown)
-            .blur(radius: (1 - shown) * 14)
-            // Drifts up a little while it is on screen instead of sitting still.
-            .scaleEffect(0.97 + 0.04 * life)
-            .offset(y: -size.height * 0.33 + (0.5 - life) * 10)
+    // MARK: Demos
+
+    @ViewBuilder
+    private func demo(_ step: Int, _ time: Double) -> some View {
+        switch step {
+        case 0: save(time.truncatingRemainder(dividingBy: 5.4))
+        case 1: find(time.truncatingRemainder(dividingBy: 6.0))
+        default: anywhere(time.truncatingRemainder(dividingBy: 5.2))
+        }
     }
 
-    /// A stand-in library: cards on the same sphere the real globe uses, flying in from far away.
-    private func globe(_ t: Double, size: CGSize) -> some View {
-        let columns = 8, rows = 3, stepX = 0.27
-        let arrive = Self.ramp(t, 3.0, 8.0)
-        // A long glide in, then it never quite stops moving.
-        let zoom = 0.12 + 0.6 * (1 - pow(1 - arrive, 2.2)) + 0.006 * max(0, t - 8.0)
-        let cardW = min(300, max(200, size.width * 0.22)), cardH = cardW * 0.76
-        let radius = (cardW + 14) * zoom / stepX
-        let stepY = (cardH + 18) * zoom / radius
-        let pan = -0.46 + 0.026 * t
-        let typed = Self.ramp(t, 10.4, 11.8)
-        let away = Self.ramp(t, 13.4, 14.6)
-        let visible = Self.ramp(t, 3.0, 4.6)
-        let distance = radius * 2.4
-
-        return ZStack {
-            ForEach(0..<(columns * rows), id: \.self) { index in
-                let row = index / columns, column = index % columns
-                let ax = (Double(column) - Double(columns - 1) / 2 + (row.isMultiple(of: 2) ? 0 : 0.5)) * stepX + pan
-                let ay = (Double(row) - Double(rows - 1) / 2) * stepY
-                let facing = cos(ax) * cos(ay)
-                if facing > 0.25, abs(ax) < 1.3 {
-                    let match = index % 3 == 1
-                    IntroCard(index: index, zoom: zoom, highlight: match ? typed : 0)
-                        .frame(width: cardW * zoom, height: cardH * zoom)
-                        .rotation3DEffect(.radians(ax), axis: (0, 1, 0), perspective: 0.25)
-                        .rotation3DEffect(.radians(-ay), axis: (1, 0, 0), perspective: 0.25)
-                        .scaleEffect(distance / (distance + radius * (1 - facing)))
-                        .opacity(min(1, (facing - 0.25) / 0.25) * (match ? 1 : 1 - 0.82 * typed))
-                        .offset(x: radius * sin(ax), y: radius * sin(ay) + size.height * 0.07)
-                        .zIndex(facing)
+    /// The bar every demo is built around: the app's own, in miniature.
+    private func bar(symbol: String, text: String, placeholder: String, caret: Bool, lit: Double = 0,
+                     @ViewBuilder leading: () -> some View = { EmptyView() },
+                     @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.6)).frame(width: 22)
+            leading()
+            ZStack(alignment: .leading) {
+                Text(placeholder).foregroundStyle(.white.opacity(text.isEmpty ? 0.32 : 0))
+                HStack(spacing: 1) {
+                    Text(text).foregroundStyle(.white)
+                    Rectangle().fill(Color.white.opacity(caret ? 0.9 : 0)).frame(width: 1.5, height: 20)
                 }
             }
-        }
-        .opacity(visible * (1 - 0.8 * away))
-        .blur(radius: away * 14)
-    }
-
-    /// The bar rises and a word types itself; the cards that match stay lit.
-    private func searchBar(_ t: Double, size: CGSize) -> some View {
-        let shown = Self.window(t, 9.4, 13.5, fade: 0.8)
-        let word = "landing"
-        let count = Int((min(1, max(0, (t - 10.4) / 1.4)) * Double(word.count)).rounded(.down))
-        let caret = Int(t * 2.2) % 2 == 0
-        return HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).foregroundStyle(.secondary)
-            HStack(spacing: 1) {
-                Text(String(word.prefix(count))).font(.system(size: 17))
-                Rectangle().fill(Color.white).frame(width: 1.5, height: 20).opacity(caret ? 1 : 0)
-            }
+            .font(.system(size: 17))
+            .lineLimit(1)
             Spacer(minLength: 0)
+            trailing()
         }
         .padding(.horizontal, 20)
-        .frame(width: min(560, size.width - 80), height: 58)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(white: 0.1).opacity(0.88)))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.18)))
-        .glass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .shadow(color: .black.opacity(0.6), radius: 30, y: 14)
-        .opacity(shown)
-        .offset(y: size.height * 0.39 + (1 - Self.ramp(t, 9.4, 10.3)) * 46)
+        .frame(width: 520, height: 60)
+        .background(shape.fill(Color(white: 0.11)))
+        .overlay(shape.strokeBorder(Color.white.opacity(0.12 + 0.6 * lit), lineWidth: 1 + lit))
+        .shadow(color: .black.opacity(0.6), radius: 30, y: 16)
     }
 
-    /// The real shortcut, as keys pressed one after another.
-    private func keys(_ t: Double) -> some View {
-        let shown = Self.window(t, 14.2, 17.2, fade: 0.7)
-        let caps = Array(Shortcuts.shared.display(.bar)).map(String.init)
-        return HStack(spacing: 14) {
-            ForEach(Array(caps.enumerated()), id: \.offset) { index, cap in
-                let begin = 14.4 + Double(index) * 0.22
-                Text(cap)
-                    .font(.system(size: 40, weight: .medium, design: .rounded))
-                    .frame(width: 96, height: 96)
-                    .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Color(white: 0.14).opacity(0.9)))
-                    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Color.white.opacity(0.2)))
-                    .glass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                    .shadow(color: .black.opacity(0.5), radius: 20, y: 10)
-                    .scaleEffect(0.6 + 0.4 * Self.pop(t, begin, 0.7))
-                    .opacity(Self.ramp(t, begin, begin + 0.25))
-            }
+    /// A saved thing: a card with a picture in it, as far as the eye needs.
+    private func card(_ colors: [Color], symbol: String = "photo", width: CGFloat = 170, height: CGFloat = 120) -> some View {
+        let shape = RoundedRectangle(cornerRadius: width * 0.11, style: .continuous)
+        return shape
+            .fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(Image(systemName: symbol).font(.system(size: width * 0.17, weight: .medium)).foregroundStyle(.white.opacity(0.85)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.18)))
+            .frame(width: width, height: height)
+    }
+
+    private func keycap(_ glyph: String, size: CGFloat = 26, pressed: Double = 0) -> some View {
+        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+        return Text(glyph)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.75 + 0.25 * pressed))
+            .frame(width: size, height: size)
+            .background(shape.fill(Color.white.opacity(0.10 + 0.22 * pressed)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.16 + 0.4 * pressed)))
+            .scaleEffect(1 - 0.08 * pressed)
+    }
+
+    /// 1. Something is dropped into the bar, a word is typed, Return: saved.
+    private func save(_ t: Double) -> some View {
+        let drop = Self.ramp(t, 0.5, 1.45)
+        let landed = Self.ramp(t, 1.35, 1.6)
+        let words = Self.typed("landing, ilham", t, from: 1.9, to: 3.0)
+        let enter = Self.window(t, 3.25, 3.75, fade: 0.14)
+        let saved = Self.ramp(t, 3.6, 3.85)
+        let out = 1 - Self.ramp(t, 4.9, 5.3)
+        return ZStack {
+            bar(symbol: saved > 0.5 ? "checkmark.circle.fill" : "tag",
+                text: saved > 0.5 ? "Kaydedildi" : words,
+                placeholder: landed > 0.5 ? "Hangi kelimeyle ararsın?" : "Link yapıştır, görsel bırak",
+                caret: landed > 0.5 && saved < 0.5 && Int(t * 2.2) % 2 == 0,
+                lit: Self.window(t, 3.5, 4.1, fade: 0.2),
+                leading: {
+                    // What was dropped waits here, small, until it is saved.
+                    card([Color(red: 0.36, green: 0.42, blue: 0.98), Color(red: 0.72, green: 0.38, blue: 0.95)], width: 40, height: 28)
+                        .opacity(landed * (1 - saved))
+                        .scaleEffect(0.6 + 0.4 * landed)
+                        .frame(width: landed * (1 - saved) > 0.01 ? 40 : 0)
+                },
+                trailing: { keycap("↵", pressed: enter).opacity(Self.ramp(t, 2.9, 3.2) * (1 - saved)) })
+                .offset(y: 92)
+            // The thing itself, coming in from above and settling into the bar.
+            card([Color(red: 0.36, green: 0.42, blue: 0.98), Color(red: 0.72, green: 0.38, blue: 0.95)])
+                .rotationEffect(.degrees(7 * (1 - drop)))
+                .scaleEffect(1 - 0.76 * drop)
+                .offset(x: 120 - 310 * drop, y: -70 + 162 * drop * drop)
+                .opacity(Self.ramp(t, 0.15, 0.5) * (1 - Self.ramp(t, 1.3, 1.5)))
+                .shadow(color: .black.opacity(0.5), radius: 24, y: 14)
         }
-        .opacity(shown)
-        .blur(radius: (1 - shown) * 8)
+        .opacity(out * Self.ramp(t, 0, 0.3))
     }
 
-    private func ending(_ t: Double) -> some View {
-        let shown = Self.ramp(t, Self.endAt, Self.endAt + 1.2)
-        return VStack(spacing: 26) {
-            Wordmark().frame(height: 26).opacity(0.7)
-            VStack(spacing: 12) {
-                Text("Hepsi bu Mac'te.").font(.system(size: 54, weight: .semibold)).kerning(-1.2)
-                Text("Bulut yok. Hesap yok.")
-                    .font(.system(size: 17)).foregroundStyle(.white.opacity(0.55))
-            }
-            Button(action: onFinish) {
-                HStack(spacing: 8) {
-                    Text("Başla").font(.system(size: 15, weight: .semibold))
-                    Image(systemName: "arrow.right").font(.system(size: 12, weight: .bold))
-                }
-                .foregroundStyle(.black)
-                .padding(.horizontal, 26)
-                .frame(height: 46)
-                .background(Capsule().fill(Color.white).shadow(color: .white.opacity(0.3), radius: 18))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.pressable)
-            .hoverLift()
-            .padding(.top, 6)
-            .accessibilityLabel("Başla")
-        }
-        .foregroundStyle(.white)
-        .opacity(shown)
-        .blur(radius: (1 - shown) * 10)
-        .offset(y: (1 - shown) * 16)
-        .allowsHitTesting(shown > 0.5)
-    }
-
-    private func skip(_ t: Double) -> some View {
-        Button(action: onFinish) {
-            Text("Geç")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.7))
-                .padding(.horizontal, 14)
-                .frame(height: 30)
-                .glass(in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.pressable)
-        .help("Tanıtımı geç (esc)")
-        .opacity(Self.ramp(t, 1.5, 2.5) * (1 - Self.ramp(t, Self.endAt - 0.6, Self.endAt)))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .padding(.top, 14)
-        .padding(.trailing, 24)
-    }
-}
-
-/// A card that stands for something saved. Drawn, not photographed: each one is a small piece of
-/// the kind of work that ends up here (a landing page, a type specimen, an icon, a palette…), in black and white.
-private struct IntroCard: View {
-    let index: Int
-    let zoom: Double
-    /// 0…1: how lit it is as a search result.
-    let highlight: Double
-
-    /// Mixed so that no row or column repeats itself.
-    private static let order = [0, 5, 1, 4, 6, 7, 3, 2,  7, 2, 4, 0, 5, 3, 1, 6,  3, 6, 0, 7, 2, 1, 5, 4]
-    private var kind: Int { Self.order[index % Self.order.count] }
-    /// A few are white pages, the rest dark; two carry the only colour in the film.
-    private var paper: Bool { [0, 3, 6].contains(kind) }
-    private var ink: Color { paper ? .black : .white }
-
-    var body: some View {
-        let z = zoom
-        let shape = RoundedRectangle(cornerRadius: 28 * z, style: .continuous)
-        // The art sits on the card, never sizes it: a wide shape is cut at the card's edge.
-        background
-            .overlay { art(z) }
-            .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(0.14 + 0.76 * highlight), lineWidth: (1 + highlight) * max(0.5, z)))
-        .shadow(color: .black.opacity(0.55), radius: 20 * z, y: 12 * z)
-    }
-
-    @ViewBuilder
-    private var background: some View {
-        switch kind {
-        case 2: LinearGradient(colors: [Color(red: 0.99, green: 0.54, blue: 0.45), Color(red: 0.89, green: 0.26, blue: 0.35), Color(red: 0.4, green: 0.48, blue: 0.86)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-        case 5: LinearGradient(colors: [Color(white: 0.32), Color(white: 0.06)], startPoint: .top, endPoint: .bottom)
-        default: paper ? LinearGradient(colors: [Color(white: 0.97), Color(white: 0.88)], startPoint: .top, endPoint: .bottom)
-                       : LinearGradient(colors: [Color(white: 0.17), Color(white: 0.09)], startPoint: .top, endPoint: .bottom)
-        }
-    }
-
-    private func bar(_ width: Double, _ height: Double, _ opacity: Double, _ z: Double) -> some View {
-        Capsule().fill(ink.opacity(opacity)).frame(width: width * z, height: height * z)
-    }
-
-    @ViewBuilder
-    private func art(_ z: Double) -> some View {
-        switch kind {
-        case 0: // Landing page: nav, headline, button.
-            VStack(alignment: .leading, spacing: 9 * z) {
-                HStack(spacing: 6 * z) {
-                    Circle().fill(ink).frame(width: 9 * z, height: 9 * z)
-                    Spacer()
-                    bar(22, 4, 0.3, z); bar(22, 4, 0.3, z); bar(22, 4, 0.3, z)
-                }
-                Spacer(minLength: 0)
-                bar(150, 13, 0.92, z)
-                bar(104, 13, 0.92, z)
-                bar(128, 5, 0.3, z).padding(.top, 2 * z)
-                Capsule().fill(ink).frame(width: 62 * z, height: 20 * z).padding(.top, 5 * z)
-            }
-            .padding(18 * z)
-        case 1: // Type specimen.
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Aa").font(.system(size: 92 * z, weight: .semibold)).kerning(-4 * z).foregroundStyle(ink)
-                Spacer(minLength: 0)
-                HStack { bar(70, 5, 0.4, z); Spacer(); bar(30, 5, 0.25, z) }
-            }
-            .padding(18 * z)
-        case 2: // The one colour moment: a glowing mark.
-            Circle().fill(Color.white.opacity(0.95))
-                .frame(width: 74 * z, height: 74 * z)
-                .shadow(color: .white.opacity(0.6), radius: 26 * z)
-        case 3: // Palette.
-            VStack(spacing: 10 * z) {
-                HStack(spacing: 8 * z) {
-                    ForEach([0.92, 0.7, 0.45, 0.22, 0.08], id: \.self) { shade in
-                        RoundedRectangle(cornerRadius: 9 * z, style: .continuous).fill(Color.black.opacity(shade))
-                    }
-                }
-                HStack { bar(60, 5, 0.5, z); Spacer(); bar(36, 5, 0.25, z) }
-            }
-            .padding(18 * z)
-        case 4: // App icon.
-            RoundedRectangle(cornerRadius: 26 * z, style: .continuous)
-                .fill(LinearGradient(colors: [Color(white: 0.98), Color(white: 0.7)], startPoint: .top, endPoint: .bottom))
-                .frame(width: 96 * z, height: 96 * z)
-                .overlay(Image(systemName: "sparkle").font(.system(size: 40 * z, weight: .bold)).foregroundStyle(.black))
-                .shadow(color: .black.opacity(0.6), radius: 16 * z, y: 10 * z)
-        case 5: // Photograph: a horizon.
-            ZStack(alignment: .bottom) {
-                Circle().fill(Color.white.opacity(0.9)).frame(width: 60 * z, height: 60 * z)
-                    .blur(radius: 1.5 * z).offset(x: 46 * z, y: -78 * z)
-                Ellipse().fill(Color.black.opacity(0.75)).frame(width: 420 * z, height: 130 * z).offset(y: 62 * z)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        case 6: // Phone screen.
-            RoundedRectangle(cornerRadius: 20 * z, style: .continuous)
-                .fill(Color.black)
-                .frame(width: 92 * z, height: 176 * z)
-                .overlay(alignment: .top) {
-                    VStack(spacing: 7 * z) {
-                        Capsule().fill(Color.white.opacity(0.25)).frame(width: 28 * z, height: 6 * z)
-                        RoundedRectangle(cornerRadius: 10 * z, style: .continuous).fill(Color.white.opacity(0.92)).frame(width: 72 * z, height: 54 * z)
-                        Capsule().fill(Color.white.opacity(0.6)).frame(width: 72 * z, height: 6 * z)
-                        Capsule().fill(Color.white.opacity(0.3)).frame(width: 72 * z, height: 6 * z)
-                    }
-                    .padding(.top, 10 * z)
-                }
-                .offset(y: 26 * z)
-        default: // Chart.
-            HStack(alignment: .bottom, spacing: 9 * z) {
-                ForEach(Array([0.35, 0.55, 0.42, 0.78, 0.6, 1.0].enumerated()), id: \.offset) { i, h in
-                    RoundedRectangle(cornerRadius: 5 * z, style: .continuous)
-                        .fill(Color.white.opacity(i == 5 ? 0.95 : 0.3))
-                        .frame(width: 20 * z, height: 120 * h * z)
+    /// 2. A word is typed and the library answers: what matches stays, the rest steps back.
+    private func find(_ t: Double) -> some View {
+        let query = Self.typed("mavi", t, from: 1.0, to: 1.7)
+        let found = Self.ramp(t, 1.75, 2.25)
+        let out = 1 - Self.ramp(t, 5.4, 5.85)
+        let things: [(colors: [Color], symbol: String, match: Bool)] = [
+            ([Color(red: 0.98, green: 0.55, blue: 0.22), Color(red: 0.95, green: 0.30, blue: 0.35)], "photo", false),
+            ([Color(red: 0.20, green: 0.48, blue: 0.98), Color(red: 0.16, green: 0.75, blue: 0.92)], "link", true),
+            ([Color(white: 0.32), Color(white: 0.16)], "doc.text", false),
+            ([Color(red: 0.14, green: 0.30, blue: 0.82), Color(red: 0.42, green: 0.36, blue: 0.95)], "photo", true),
+            ([Color(red: 0.96, green: 0.42, blue: 0.68), Color(red: 0.98, green: 0.72, blue: 0.40)], "photo", false),
+        ]
+        return ZStack {
+            HStack(spacing: 14) {
+                ForEach(things.indices, id: \.self) { index in
+                    let thing = things[index]
+                    let arrive = Self.pop(t, 0.12 + Double(index) * 0.07)
+                    card(thing.colors, symbol: thing.symbol, width: 112, height: 82)
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(thing.match ? 0.9 * found : 0), lineWidth: 2))
+                        .scaleEffect(arrive * (thing.match ? 1 + 0.07 * found : 1 - 0.07 * found))
+                        .offset(y: thing.match ? -10 * found : 0)
+                        .opacity((thing.match ? 1 : 1 - 0.84 * found) * min(1, arrive))
+                        .saturation(thing.match ? 1 : 1 - 0.7 * found)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .padding(20 * z)
+            .offset(y: -44)
+            bar(symbol: "magnifyingglass", text: query, placeholder: "Ara",
+                caret: t > 0.7 && t < 5.2 && Int(t * 2.2) % 2 == 0,
+                trailing: {
+                    Text("2 sonuç").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.5)).opacity(found)
+                })
+                .offset(y: 92)
         }
+        .opacity(out * Self.ramp(t, 0, 0.3))
+    }
+
+    /// 3. The shortcut is pressed, wherever you are, and the bar is there.
+    private func anywhere(_ t: Double) -> some View {
+        let glyphs = shortcuts.display(.bar).map(String.init)
+        let rise = Self.ramp(t, 1.5, 2.0)
+        let out = 1 - Self.ramp(t, 4.6, 5.05)
+        return ZStack {
+            HStack(spacing: 14) {
+                ForEach(glyphs.indices, id: \.self) { index in
+                    let at = 0.6 + Double(index) * 0.2
+                    // Each key goes down in turn and they are let go together.
+                    keycap(glyphs[index], size: 84, pressed: Self.ramp(t, at, at + 0.12) * (1 - Self.ramp(t, 1.55, 1.8)))
+                        .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
+                }
+            }
+            .offset(y: -42 - 8 * rise)
+            bar(symbol: "plus", text: "", placeholder: "Link yapıştır, görsel bırak ya da not yaz",
+                caret: rise > 0.9 && Int(t * 2.2) % 2 == 0)
+                .scaleEffect(0.94 + 0.06 * rise)
+                .offset(y: 92 + 30 * (1 - rise))
+                .opacity(rise)
+        }
+        .opacity(out * Self.ramp(t, 0, 0.3))
     }
 }
