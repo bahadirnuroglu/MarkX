@@ -4,9 +4,9 @@ import MetalKit
 import SwiftUI
 
 /// The opening. The logo film plays as it is up to its cut to the second shot. From there the oil
-/// is drawn live by the same optics the film was made with (see `OilShader`), so it is the film's
-/// own picture, and its ripples are free to do what the film's can't: run on past the dome and
-/// across the whole window. The film keeps playing underneath for its sound.
+/// is drawn live by the same optics the film was made with (see `OilShader`), which lets the camera
+/// do what the film's doesn't: go in on the lens until the rippling mark fills the window, and draw
+/// back as it settles. The film keeps playing underneath for its sound.
 struct LaunchFilm: NSViewRepresentable {
     /// The film is over; the introduction can take the window.
     let onDone: () -> Void
@@ -117,12 +117,10 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         descriptor.vertexFunction = library.makeFunction(name: "oil_vertex")
         descriptor.fragmentFunction = library.makeFunction(name: "oil_fragment")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
+        // The mark is drawn from its outline, large: the camera goes in close and a frame of the film would be soft.
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor),
-              let frame = try? generator.copyCGImage(at: CMTime(seconds: 3.5, preferredTimescale: 600), actualTime: nil),
-              let texture = try? MTKTextureLoader(device: device).newTexture(cgImage: frame, options: [.SRGB: false, .generateMipmaps: true]) else { return }
+              let image = OilShader.markImage(),
+              let texture = try? MTKTextureLoader(device: device).newTexture(cgImage: image, options: [.SRGB: false, .generateMipmaps: true]) else { return }
         self.pipeline = pipeline
         queue = device.makeCommandQueue()
         mark = texture

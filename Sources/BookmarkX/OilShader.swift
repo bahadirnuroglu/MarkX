@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // The optics below are a port to Metal of the engine behind the logo film:
@@ -6,8 +7,8 @@ import Foundation
 // The surface is a dome of oil over the logo with the rod's ripples on it; each pixel's view ray is
 // traced through it to the logo on the floor, once per wavelength, and the studio reflects off it.
 //
-// Added here: the ripples don't stop at the dome. A train of the same waves runs on outward over
-// the open oil until it has crossed the whole window (`wave*` below).
+// Added here: the camera. It goes in on the lens until the rippling mark fills the window, then
+// draws back as the oil settles (see `uniforms`).
 enum OilShader {
     static let source = """
     #include <metal_stdlib>
@@ -116,9 +117,7 @@ enum OilShader {
     static float logoAt(float2 q, float lod, texture2d<float> tex, sampler s, constant U &u) {
         float2 uv = (q - float2(u.logoX, u.logoY)) / float2(u.logoW, u.logoH);
         if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
-        // The mark comes from a frame of the film, so its glow and the film's near-black are in it too:
-        // only what is properly bright counts as the mark.
-        return smoothstep(0.10, 0.92, tex.sample(s, float2(uv.x, 1.0 - uv.y), level(lod)).g);
+        return tex.sample(s, float2(uv.x, 1.0 - uv.y), level(lod)).g;
     }
 
     fragment float4 oil_fragment(float4 pos [[position]], texture2d<float> tex [[texture(0)]], constant U &u [[buffer(0)]]) {
@@ -225,8 +224,9 @@ enum OilShader {
     struct Uniforms {
         var sizeX: Float = 0, sizeY: Float = 0
         var viewHalfHeight: Float = 1, aspect: Float = 16 / 9
-        var logoX: Float = -16 / 9, logoY: Float = -1, logoW: Float = 32 / 9, logoH: Float = 2
-        var logoTexelsX: Float = 1920
+        // Where the mark lies on the floor, measured off the film's last frame (1 unit = 540 film pixels).
+        var logoX: Float = -0.001 - 0.352 / 2, logoY: Float = 0.011 - 0.331 / 2, logoW: Float = 0.352, logoH: Float = 0.331
+        var logoTexelsX: Float = 1536
         var depth: Float = 1, iorOil: Float = 1.47, dispersion: Float = 60, dispersionKnee: Float = 0.3, maxSlope: Float = 0
         var wavelengths: Float = 28, defocus: Float = 0.05, blur: Float = 0
         var reflect: Float = 1, softbox: Float = 2, horizon: Float = 0.25, ringLight: Float = 1.3, ringWidth: Float = 0.45
@@ -265,8 +265,11 @@ enum OilShader {
         return (2 * s3 - 3 * s2 + 1) * y0 + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * y1 + (s3 - s2) * h * m[i + 1]
     }
 
-    /// Shot seconds at which the ripples leave the dome, and how long they take to cross the window.
-    static let waveStart = 0.31, waveSpan = 1.35
+    /// 0 → 1 between `a` and `b`, with a soft start and stop.
+    private static func ease(_ t: Double, _ a: Double, _ b: Double) -> Double {
+        let x = min(1, max(0, (t - a) / (b - a)))
+        return x * x * x * (x * (6 * x - 15) + 10)
+    }
 
     /// The film's second shot begins here (film seconds); the oil is drawn live from this cut on.
     static let cut = 1.465
@@ -287,7 +290,17 @@ enum OilShader {
         let t = max(0, film - cut)
         // The film's frame (16:9, two units tall) is fitted inside the window; the oil goes on past it.
         u.aspect = Float(windowAspect)
-        u.viewHalfHeight = Float(windowAspect >= 16.0 / 9 ? 1 : (16.0 / 9) / windowAspect)
+        let half = windowAspect >= 16.0 / 9 ? 1 : (16.0 / 9) / windowAspect
+        // The camera goes in on the lens as it grows, so that by the time the film's lens is at its
+        // widest its rim has left the window and the rippling mark fills it; then, as the oil
+        // settles, it draws back until the mark is its own size again. Nothing else is changed:
+        // it is the film's lens, seen from closer.
+        let corner = hypot(windowAspect * half, half)
+        let closest = corner / 0.40 * 1.04
+        let goingIn = ease(t, 0.03, 0.40)
+        let comingBack = ease(t, 0.60, 1.20)
+        let zoom = 1 + (closest - 1) * pow(goingIn, 1.7) * (1 - comingBack)
+        u.viewHalfHeight = Float(half / zoom)
 
         let s = curve(settle, t)
         let r = curve(radius, t), h = max(0, curve(height, t))
@@ -305,32 +318,32 @@ enum OilShader {
         u.reflect = Float(curve(gloss, t))
         u.fade = Float(curve(fadeIn, t))
 
-        // The ripples let go. They leave the dome's rim as it reaches its widest in the film, at the
-        // speed that rim is moving (0.72 units a second), then gather pace so the packet's leading
-        // edge is past the window's far corner before it has faded.
-        let tw = t - waveStart
-        if tw > 0 {
-            let half = Double(u.viewHalfHeight)
-            let corner = hypot(windowAspect * half, half) * 1.12
-            let x = min(1, tw / waveSpan)
-            let extra = max(0, (corner - 0.36 - 0.72 * waveSpan) / pow(waveSpan, 2.2))
-            let front = 0.36 + 0.72 * min(tw, waveSpan) + extra * pow(min(tw, waveSpan), 2.2)
-            u.waveFront = Float(front)
-            u.waveTail = Float(0.35 + 0.55 * front)
-            // What makes the film's dome visible is its slope catching the ring light (about 0.35).
-            // These waves are given that same steepness, so they show as the same soft grey glass
-            // rather than as hairlines; they are longer than the rod's ripples so the bands are broad.
-            // Kept just under that steepness: each flank of a wave is then one soft band of light,
-            // with no bright plateau and no dark hairline along the crest.
-            let wavelength = 0.17
-            u.waveWavelength = Float(wavelength)
-            let ease = min(1, x / 0.18)
-            u.waveAmp = Float(0.30 * wavelength / (2 * .pi) * ease * ease * (3 - 2 * ease) * pow(1 - x, 0.25))
-            u.waveGloss = Float(2.3 * pow(1 - x, 0.8))
-            // Inside the dome the film's own optics are untouched; once it has gone flat the waves
-            // still keep clear of the mark itself.
-            u.waveKeep = Float(s < 1 ? r - 0.12 : max(0.20, r - 0.12 - 0.9 * (t - 0.58)))
-        }
         return u
+    }
+
+    /// The X, drawn large from its outline (the same two shapes as the app icon), white on black.
+    static func markImage(height: Int = 1444) -> CGImage? {
+        let big: [(Double, Double)] = [(156.64, 150.42), (119.34, 150.42), (86, 107.82), (52.66, 150.42), (15.36, 150.42), (67.35, 84.01),
+                                       (15.36, 17.58), (52.65, 17.58), (86, 60.18), (104.65, 84.01), (121.34, 105.33), (156.64, 150.42)]
+        let small: [(Double, Double)] = [(123.3, 60.18), (86, 60.18), (119.35, 17.58), (156.64, 17.58), (123.3, 60.18)]
+        let minX = 15.36, minY = 17.58, spanX = 141.28, spanY = 132.84
+        let scale = Double(height) / spanY
+        let width = Int((spanX * scale).rounded())
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        for shape in [big, small] {
+            context.beginPath()
+            for (index, point) in shape.enumerated() {
+                // the outline is drawn y-down; the bitmap is y-up
+                let p = CGPoint(x: (point.0 - minX) * scale, y: Double(height) - (point.1 - minY) * scale)
+                if index == 0 { context.move(to: p) } else { context.addLine(to: p) }
+            }
+            context.closePath()
+            context.fillPath()
+        }
+        return context.makeImage()
     }
 }
