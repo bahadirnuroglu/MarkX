@@ -7,8 +7,9 @@ import Foundation
 // The surface is a dome of oil over the logo with the rod's ripples on it; each pixel's view ray is
 // traced through it to the logo on the floor, once per wavelength, and the studio reflects off it.
 //
-// Added here: the camera. It goes in on the lens until the rippling mark fills the window, then
-// draws back as the oil settles (see `uniforms`).
+// Added here: the film's ripples stop when its lens does. Here they carry on: the same rings keep
+// leaving the centre, pass over the mark (which stays its own size and only trembles under them),
+// and run out across the open oil to the window's edges, fading as they go (`wave*` below).
 enum OilShader {
     static let source = """
     #include <metal_stdlib>
@@ -70,15 +71,17 @@ enum OilShader {
     static float envelope(float r, constant U &u) {
         float behind = u.waveFront - r;
         // Every edge of it is a long, gentle ramp: nothing starts or stops on a line.
-        float lead = smoothstep(-0.10, 0.32, behind);
+        float lead = smoothstep(-0.10, 0.30, behind);
         float trail = exp(-max(0.0, behind) / max(u.waveTail, 1e-3));
-        return lead * trail * smoothstep(u.waveKeep, u.waveKeep + 0.34, r);
+        // Gentler over the mark itself, so it trembles rather than tears.
+        float overMark = u.waveKeep + (1.0 - u.waveKeep) * smoothstep(0.10, 0.62, r);
+        return lead * trail * overMark;
     }
     static float wave(float2 p, constant U &u) {
         if (u.waveAmp <= 0.0) return 0.0;
         float r = length(p);
-        // Crests keep their place behind the leading edge, so the whole train moves as one thing.
-        return u.waveAmp * envelope(r, u) * sin(6.2831853 * (u.waveFront - r) / u.waveWavelength);
+        // Rings leaving the centre at a steady pace, like the film's.
+        return u.waveAmp * envelope(r, u) * sin(6.2831853 * r / u.waveWavelength - u.wavePhase);
     }
 
     static float surface(float2 p, constant U &u) { return lensZ(p, u) + ripples(p, u) + wave(p, u); }
@@ -265,6 +268,9 @@ enum OilShader {
         return (2 * s3 - 3 * s2 + 1) * y0 + (s3 - 2 * s2 + s) * h * m[i] + (-2 * s3 + 3 * s2) * y1 + (s3 - s2) * h * m[i + 1]
     }
 
+    /// Shot seconds at which the ripples take over from the film's, and how long they last.
+    static let waveStart = 0.34, waveSpan = 2.75
+
     /// 0 → 1 between `a` and `b`, with a soft start and stop.
     private static func ease(_ t: Double, _ a: Double, _ b: Double) -> Double {
         let x = min(1, max(0, (t - a) / (b - a)))
@@ -291,16 +297,7 @@ enum OilShader {
         // The film's frame (16:9, two units tall) is fitted inside the window; the oil goes on past it.
         u.aspect = Float(windowAspect)
         let half = windowAspect >= 16.0 / 9 ? 1 : (16.0 / 9) / windowAspect
-        // The camera goes in on the lens as it grows, so that by the time the film's lens is at its
-        // widest its rim has left the window and the rippling mark fills it; then, as the oil
-        // settles, it draws back until the mark is its own size again. Nothing else is changed:
-        // it is the film's lens, seen from closer.
-        let corner = hypot(windowAspect * half, half)
-        let closest = corner / 0.40 * 1.04
-        let goingIn = ease(t, 0.03, 0.40)
-        let comingBack = ease(t, 0.60, 1.20)
-        let zoom = 1 + (closest - 1) * pow(goingIn, 1.7) * (1 - comingBack)
-        u.viewHalfHeight = Float(half / zoom)
+        u.viewHalfHeight = Float(half)
 
         let s = curve(settle, t)
         let r = curve(radius, t), h = max(0, curve(height, t))
@@ -317,6 +314,26 @@ enum OilShader {
         u.dispersion = Float(60 * curve(colour, t))
         u.reflect = Float(curve(gloss, t))
         u.fade = Float(curve(fadeIn, t))
+
+        // The ripples carry on. They take over as the film's lens reaches its widest and its own
+        // rings die away: the leading edge leaves from that rim and runs out at one steady speed,
+        // the rings behind it keep the pace of the film's (about five a second), and the whole
+        // thing dies down over a couple of seconds.
+        let tw = t - waveStart
+        if tw > 0 {
+            let wavelength = 0.19, speed = 0.95
+            u.waveWavelength = Float(wavelength)
+            u.waveFront = Float(0.36 + speed * tw)
+            u.waveTail = 1.7
+            u.wavePhase = Float(2 * .pi * speed * tw / wavelength)
+            let rise = ease(tw, 0, 0.35)
+            let life = exp(-tw / 1.9) * (1 - ease(tw, waveSpan - 0.9, waveSpan))
+            // Steep enough to catch the ring light the way the dome does (a slope of about 0.3).
+            u.waveAmp = Float(0.30 * wavelength / (2 * .pi) * rise * life)
+            u.waveGloss = Float(3.2 * rise * pow(life, 0.5))
+            // how much of it reaches the mark at the centre
+            u.waveKeep = 0.30
+        }
 
         return u
     }

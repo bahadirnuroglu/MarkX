@@ -4,9 +4,9 @@ import MetalKit
 import SwiftUI
 
 /// The opening. The logo film plays as it is up to its cut to the second shot. From there the oil
-/// is drawn live by the same optics the film was made with (see `OilShader`), which lets the camera
-/// do what the film's doesn't: go in on the lens until the rippling mark fills the window, and draw
-/// back as it settles. The film keeps playing underneath for its sound.
+/// is drawn live by the same optics the film was made with (see `OilShader`), so its ripples can do
+/// what the film's don't: carry on over the mark, which stays its own size, and out across the
+/// window. The sound is the app's own, made to the picture (scripts/make-intro-sound.py).
 struct LaunchFilm: NSViewRepresentable {
     /// The film is over; the introduction can take the window.
     let onDone: () -> Void
@@ -25,14 +25,15 @@ struct LaunchFilm: NSViewRepresentable {
 final class LaunchFilmView: NSView, MTKViewDelegate {
     var onDone: () -> Void = {}
 
-    /// The mark has been at rest for a beat and the sound is over.
-    private static let endAt = 3.75
+    /// The ripples have died away and the mark has been at rest for a beat.
+    private static let endAt = OilShader.cut + OilShader.waveStart + OilShader.waveSpan + 0.25
 
     private var player: AVPlayer?
     private let filmLayer = AVPlayerLayer()
     private var observers: [Any] = []
     private var finished = false
     private var keys: Any?
+    private var sound: AVAudioPlayer?
 
     private var oil: MTKView?
     private var pipeline: MTLRenderPipelineState?
@@ -67,8 +68,15 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         guard window != nil, player == nil else { return }
         guard let url = LaunchFilm.movie else { finish(); return }
         let player = AVPlayer(url: url)
-        // Debug: `--mute` plays the film without its sound.
-        player.isMuted = CommandLine.arguments.contains("--mute")
+        // The film's own soundtrack is not used.
+        player.isMuted = true
+        // Debug: `--mute` plays without sound.
+        if !CommandLine.arguments.contains("--mute"),
+           let track = Bundle.main.url(forResource: "intro", withExtension: "m4a") {
+            sound = try? AVAudioPlayer(contentsOf: track)
+            sound?.volume = 0.8
+            sound?.prepareToPlay()
+        }
         self.player = player
         filmLayer.player = player
         prepareOil(asset: AVURLAsset(url: url))
@@ -84,9 +92,8 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
             oil.isHidden = false
             self.filmLayer.isHidden = true
         }
-        at(Self.endAt) { [weak self] in self?.finish() }
-        // If the film can't play at all, don't leave a black window behind.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.endAt + 2) { [weak self] in self?.finish() }
+        // The picture runs on past the end of the film file, so the end is timed, not observed.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.endAt + 0.15) { [weak self] in self?.finish() }
         // Esc skips.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.finished, !(event.window is NSPanel), event.keyCode == 53 else { return event }
@@ -94,6 +101,7 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
             return nil
         }
         player.play()
+        sound?.play()
     }
 
     func finish() {
@@ -103,6 +111,8 @@ final class LaunchFilmView: NSView, MTKViewDelegate {
         observers = []
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
+        // Skipped early: don't let the sound play on over the next screen.
+        if let sound, sound.isPlaying { sound.setVolume(0, fadeDuration: 0.25) }
         onDone()
     }
 
