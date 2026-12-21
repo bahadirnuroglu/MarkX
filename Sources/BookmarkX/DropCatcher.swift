@@ -27,18 +27,46 @@ final class DropCatcher: NSView {
     /// Clicks and typing belong to the bar underneath; only drags stop here.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    // The drop area opens and reshapes the bar under the pointer, and while it does AppKit briefly
+    // reports the drag as gone and back again. Acted on at once, that closed the area, which reshaped
+    // the bar again, which reopened it: it kept blinking. So leaving only counts once it has lasted.
+    private var over = false
+    private var leaving: DispatchWorkItem?
+
+    private func hover(_ on: Bool, now: Bool = false) {
+        leaving?.cancel()
+        leaving = nil
+        if on || now {
+            guard over != on else { return }
+            over = on
+            onHover(on)
+            return
+        }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.over else { return }
+            self.over = false
+            self.onHover(false)
+        }
+        leaving = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        onHover(true)
+        hover(true)
         return .copy
     }
 
-    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
-    override func draggingExited(_ sender: NSDraggingInfo?) { onHover(false) }
-    override func draggingEnded(_ sender: NSDraggingInfo) { onHover(false) }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        hover(true)
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { hover(false) }
+    override func draggingEnded(_ sender: NSDraggingInfo) { hover(false, now: true) }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { true }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        onHover(false)
+        hover(false, now: true)
         let board = sender.draggingPasteboard
 
         // Real files (Finder, desktop).
