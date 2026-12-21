@@ -58,8 +58,8 @@ final class LocalBridge {
             guard let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {
                 return send(connection, 400, #"{"error":"invalid json"}"#)
             }
-            let page = (json["url"] as? String).flatMap(TextFold.detectURL)
-            let image = (json["image"] as? String).flatMap(TextFold.detectURL)
+            let page = (json["url"] as? String).flatMap { TextFold.detectURL($0) }
+            let image = (json["image"] as? String).flatMap { TextFold.detectURL($0) }
             let title = (json["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let capture: Capture
             if let raw = json["items"] as? [[String: Any]] {

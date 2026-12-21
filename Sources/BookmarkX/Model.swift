@@ -148,12 +148,16 @@ enum TextFold {
             .folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive], locale: nil)
     }
 
-    static func detectURL(_ raw: String) -> URL? {
+    /// `typed`: the text is being typed rather than pasted. Then a bare "three.js" or "figma.com" is
+    /// far more likely a keyword or a search than a link, so only an unmistakable address counts
+    /// (one with http, "www." or a path).
+    static func detectURL(_ raw: String, typed: Bool = false) -> URL? {
         let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty, s.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
         if s.hasPrefix("http://") || s.hasPrefix("https://") {
             return URL(string: s).flatMap { $0.host != nil ? $0 : nil }
         }
+        if typed, !s.lowercased().hasPrefix("www."), !s.contains("/") { return nil }
         if s.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}([/?#].*)?$"#, options: .regularExpression) != nil {
             return URL(string: "https://" + s)
         }

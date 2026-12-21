@@ -65,7 +65,14 @@ final class LibraryStore: ObservableObject {
         do {
             db = try Database(path: root.appending(path: "library.sqlite").path)
         } catch {
-            fatalError("BookmarkX could not open its library at \(root.path): \(error)")
+            let alert = NSAlert()
+            alert.alertStyle = .critical
+            alert.messageText = "Kitaplık açılamadı"
+            alert.informativeText = "MarkX kitaplık dosyasını okuyamadı. Dosyaların yerinde; bir yedeğin varsa ondan geri dönebilirsin.\n\nKonum: \(root.path)\nAyrıntı: \(error)"
+            alert.addButton(withTitle: "Klasörü Göster ve Çık")
+            alert.runModal()
+            NSWorkspace.shared.activateFileViewerSelecting([root])
+            exit(1)
         }
         ThumbCache.shared.dir = thumbsDir
         purgeTrash()
@@ -74,7 +81,7 @@ final class LibraryStore: ObservableObject {
         // Pick up work a previous run didn't finish: failed previews get another try.
         try? db.run("UPDATE items SET enriched = 0 WHERE enriched = 2")
         pumpPreviews()
-        Task { await analyzeBacklog(); await recolorIfNeeded(); await fingerprintBacklog() }
+        Task { await analyzeBacklog(); await recolorIfNeeded(); await fingerprintBacklog(); await resumeDownloads() }
     }
 
     // MARK: Reading
@@ -148,7 +155,8 @@ final class LibraryStore: ObservableObject {
 
     func renameFolder(_ id: Folder.ID, to rawName: String) {
         let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        // Two folders with one name could not be told apart.
+        guard !name.isEmpty, !folders.contains(where: { $0.id != id && TextFold.fold($0.name) == TextFold.fold(name) }) else { return }
         try? db.run("UPDATE folders SET name = ? WHERE id = ?", [name, id])
         reload()
     }
@@ -190,6 +198,8 @@ final class LibraryStore: ObservableObject {
     private(set) var lastAddedIDs: [Item.ID] = []
     /// From the last collection added: pins that were already in the library (so they can still join its folder).
     private(set) var lastKnownIDs: [Item.ID] = []
+    /// From the last add: things that could not be saved (a folder, an unreadable file, a full disk).
+    private(set) var lastFailed = 0
 
     /// Keywords already in use that fit what is being typed, so the same idea keeps the same word.
     /// `text` is the whole field; only the part after the last comma is matched.
@@ -277,8 +287,28 @@ final class LibraryStore: ObservableObject {
     }
 
     func existingLink(_ url: URL) -> Item? {
-        (try? db.query("SELECT \(Self.columns) FROM items i WHERE i.kind = 'link' AND i.url = ? LIMIT 1",
-                       [url.absoluteString], map: Self.item(from:)))?.first
+        if let exact = (try? db.query("SELECT \(Self.columns) FROM items i WHERE i.kind = 'link' AND i.url = ? LIMIT 1",
+                                      [url.absoluteString], map: Self.item(from:)))?.first { return exact }
+        // The same page with "www.", a trailing slash or tracking tags is still the same page.
+        let wanted = Self.canonical(url)
+        guard let host = url.host?.replacingOccurrences(of: "www.", with: "") else { return nil }
+        let candidates = (try? db.query("SELECT \(Self.columns) FROM items i WHERE i.kind = 'link' AND i.url LIKE ?",
+                                        ["%\(host)%"], map: Self.item(from:))) ?? []
+        return candidates.first { $0.url.flatMap(URL.init(string:)).map(Self.canonical) == wanted }
+    }
+
+    /// An address reduced to what identifies the page: no scheme, no "www.", no trailing slash, no tracking tags.
+    nonisolated static func canonical(_ url: URL) -> String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url.absoluteString }
+        let noise: Set<String> = ["fbclid", "gclid", "igshid", "mc_cid", "mc_eid", "ref_src", "si"]
+        let kept = (parts.queryItems ?? []).filter { !$0.name.lowercased().hasPrefix("utm_") && !noise.contains($0.name.lowercased()) }
+        parts.queryItems = kept.isEmpty ? nil : kept
+        parts.fragment = nil
+        var host = (parts.host ?? "").lowercased()
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        var path = parts.percentEncodedPath
+        while path.hasSuffix("/") { path.removeLast() }
+        return host + path + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
     }
 
     /// Background work (previews, OCR) lands in bursts; refresh the grid at most a few times a second.
@@ -367,6 +397,7 @@ final class LibraryStore: ObservableObject {
     func add(_ capture: Capture, keywords: [String]) {
         lastAddedIDs = []
         lastKnownIDs = []
+        lastFailed = 0
         switch capture {
         case .url(let url, let title):
             var item = Item.new(.link, title: title ?? url.host ?? url.absoluteString, keywords: keywords)
@@ -385,7 +416,7 @@ final class LibraryStore: ObservableObject {
             }
             var item = Item.new(.image, keywords: keywords)
             let name = item.id + "." + Self.imageExtension(data)
-            guard (try? data.write(to: filesDir.appending(path: name))) != nil else { return }
+            guard (try? data.write(to: filesDir.appending(path: name))) != nil else { lastFailed += 1; return }
             item.fileName = name
             save(item)
             remember(fingerprint: hash, for: item.id)
@@ -397,12 +428,13 @@ final class LibraryStore: ObservableObject {
             item.url = (page ?? src).absoluteString
             save(item)
             lastAddedIDs.append(item.id)
+            expectDownload(item.id, from: src)
             Task { await download(src, into: item.id) }
 
         case .files(let urls):
             for url in urls {
                 var isDir: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { lastFailed += 1; continue }
                 let hash = (try? Data(contentsOf: url, options: .mappedIfSafe)).map(Self.fingerprint)
                 if let hash, let existing = itemWith(fingerprint: hash) {
                     addKeywords(keywords, to: [existing])
@@ -412,7 +444,7 @@ final class LibraryStore: ObservableObject {
                 var item = Item.new(Self.kind(of: url), title: url.deletingPathExtension().lastPathComponent, keywords: keywords)
                 let ext = url.pathExtension.isEmpty ? "" : "." + url.pathExtension.lowercased()
                 let name = item.id + ext
-                guard (try? FileManager.default.copyItem(at: url, to: filesDir.appending(path: name))) != nil else { continue }
+                guard (try? FileManager.default.copyItem(at: url, to: filesDir.appending(path: name))) != nil else { lastFailed += 1; continue }
                 item.fileName = name
                 save(item)
                 if let hash { remember(fingerprint: hash, for: item.id) }
@@ -439,6 +471,7 @@ final class LibraryStore: ObservableObject {
                 try? db.run("INSERT OR REPLACE INTO imported_sources(src, item_id) VALUES(?, ?)", [pin.image.absoluteString, item.id])
                 known[pin.image.absoluteString] = item.id
                 lastAddedIDs.append(item.id)
+                expectDownload(item.id, from: pin.image)
                 queue.append((item.id, pin.image))
             }
             try? db.exec("COMMIT")
@@ -479,8 +512,17 @@ final class LibraryStore: ObservableObject {
     /// Writes the whole library (database, originals, thumbnails) into one file. Returns the item count.
     func exportLibrary(to url: URL) async throws -> Int {
         try db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
-        try? FileManager.default.removeItem(at: url)
-        try await Backup.ditto(["-c", "-k", root.path, url.path])
+        // Written beside the target and swapped in only when complete: a backup that fails
+        // half-way must not take the previous one with it.
+        let fm = FileManager.default
+        let partial = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).yazılıyor-\(UUID().uuidString.prefix(8))")
+        do {
+            try await Backup.ditto(["-c", "-k", root.path, partial.path])
+            if fm.fileExists(atPath: url.path) { _ = try fm.replaceItemAt(url, withItemAt: partial) } else { try fm.moveItem(at: partial, to: url) }
+        } catch {
+            try? fm.removeItem(at: partial)
+            throw error
+        }
         return total
     }
 
@@ -560,10 +602,16 @@ final class LibraryStore: ObservableObject {
         var knownLinks = Set(try db.query("SELECT url FROM items WHERE kind = 'link' AND url IS NOT NULL") { $0.string(0) ?? "" })
 
         var added = 0, skipped = 0
+        var alias: [Item.ID: Item.ID] = [:]
         let wanted = Set(incoming.map(\.0.id))
         try db.exec("BEGIN")
         for (item, analyzed, enriched) in incoming {
             if knownIDs.contains(item.id) || (item.kind == .link && item.url.map(knownLinks.contains) == true) {
+                // Already here under another id: remember which, so it still lands in the shared folder.
+                if !knownIDs.contains(item.id), let link = item.url,
+                   let mine = (try? db.query("SELECT id FROM items WHERE kind = 'link' AND url = ? LIMIT 1", [link]) { $0.string(0) ?? "" })?.first {
+                    alias[item.id] = mine
+                }
                 skipped += 1
                 continue
             }
@@ -592,9 +640,10 @@ final class LibraryStore: ObservableObject {
             }
         }
         let links = (try? source.query("SELECT item_id, folder_id FROM item_folders") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
-        for (itemID, folderID) in links where wanted.contains(itemID) && knownIDs.contains(itemID) {
-            if let target = folderMap[folderID] {
-                try db.run("INSERT OR IGNORE INTO item_folders(item_id, folder_id) VALUES(?, ?)", [itemID, target])
+        for (itemID, folderID) in links where wanted.contains(itemID) {
+            let here = alias[itemID] ?? itemID
+            if knownIDs.contains(here), let target = folderMap[folderID] {
+                try db.run("INSERT OR IGNORE INTO item_folders(item_id, folder_id) VALUES(?, ?)", [here, target])
             }
         }
         // Where each board image came from travels too, so pasting the same board on the new Mac adds nothing twice.
@@ -733,19 +782,48 @@ final class LibraryStore: ObservableObject {
         var request = URLRequest(url: src, timeoutInterval: 30)
         request.setValue("Mozilla/5.0 (Macintosh) BookmarkX", forHTTPHeaderField: "User-Agent")
         let data = try? await URLSession.shared.data(for: request).0
-        guard var fresh = item(id) else { return }
+        guard var fresh = item(id) else { forgetDownload(id); return }
         if let data, CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType) != nil {
             let name = id + "." + Self.imageExtension(data)
             if (try? data.write(to: filesDir.appending(path: name))) != nil {
                 fresh.fileName = name
                 save(fresh, reload: false)
+                remember(fingerprint: Self.fingerprint(data), for: id)
+                forgetDownload(id)
                 await makeThumb(id)
                 return
             }
         }
+        // No connection, or the site said no: it stays an image and is tried again at the next launch.
+        // Only after several launches is it given up as a plain link, and then the board it came
+        // from may bring it in afresh.
+        try? db.run("UPDATE pending_downloads SET tries = tries + 1 WHERE item_id = ?", [id])
+        let tries = (try? db.query("SELECT tries FROM pending_downloads WHERE item_id = ?", [id]) { $0.int(0) })?.first ?? Self.downloadTries
+        guard tries >= Self.downloadTries else { return }
+        forgetDownload(id)
+        try? db.run("DELETE FROM imported_sources WHERE item_id = ?", [id])
         fresh.kind = .link
         save(fresh)
         pumpPreviews()
+    }
+
+    private static let downloadTries = 5
+
+    private func expectDownload(_ id: String, from src: URL) {
+        try? db.exec("CREATE TABLE IF NOT EXISTS pending_downloads(item_id TEXT PRIMARY KEY, src TEXT, tries INTEGER DEFAULT 0)")
+        try? db.run("INSERT OR IGNORE INTO pending_downloads(item_id, src) VALUES(?, ?)", [id, src.absoluteString])
+    }
+
+    private func forgetDownload(_ id: String) {
+        try? db.run("DELETE FROM pending_downloads WHERE item_id = ?", [id])
+    }
+
+    /// Pictures that were still coming in (or could not) when MarkX last quit.
+    private func resumeDownloads() async {
+        try? db.exec("CREATE TABLE IF NOT EXISTS pending_downloads(item_id TEXT PRIMARY KEY, src TEXT, tries INTEGER DEFAULT 0)")
+        let rows = (try? db.query("SELECT p.item_id, p.src FROM pending_downloads p JOIN items i ON i.id = p.item_id WHERE i.file IS NULL") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        await downloadAll(rows.compactMap { row in URL(string: row.1).map { (row.0, $0) } })
+        scheduleReload()
     }
 
     // MARK: Link previews

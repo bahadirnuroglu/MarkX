@@ -29,6 +29,8 @@ final class BarModel: ObservableObject {
     /// Keyword ideas read from each queued thing (site name, title, colours…), by queue entry.
     @Published private(set) var hints: [UUID: [String]] = [:]
     var isFocused = false
+    /// The folders a save goes into when none is picked: the tab that is open in the main window, none in the floating bar.
+    var homeFolders: Set<String> = []
     /// False while something covers the bar (the viewer), so paste and typing don't land here.
     var enabled = true
 
@@ -51,7 +53,7 @@ final class BarModel: ObservableObject {
 
     /// Moves finished links out of the text and into the queue.
     /// While typing, the last word is left alone unless `includingLast` (Return was pressed).
-    func absorbLinks(includingLast: Bool = false) {
+    func absorbLinks(includingLast: Bool = false, loose: Bool = false) {
         let endsOpen = !(text.last?.isWhitespace ?? true)
         var tokens = text.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !tokens.isEmpty else { return }
@@ -59,7 +61,7 @@ final class BarModel: ObservableObject {
         var kept: [String] = []
         var found = false
         for token in tokens {
-            if let url = TextFold.detectURL(token) {
+            if let url = TextFold.detectURL(token, typed: !loose) {
                 queue(.url(url))
                 found = true
             } else {
@@ -157,7 +159,7 @@ final class BarModel: ObservableObject {
         }
         guard let string = pb.string(forType: .string) else { return false }
         let tokens = string.split(whereSeparator: \.isWhitespace).map(String.init)
-        let links = tokens.compactMap(TextFold.detectURL)
+        let links = tokens.compactMap { TextFold.detectURL($0) }
         guard !links.isEmpty else { return false }
         links.forEach { queue(.url($0)) }
         let rest = tokens.filter { TextFold.detectURL($0) == nil }.joined(separator: " ")
@@ -166,14 +168,16 @@ final class BarModel: ObservableObject {
     }
 
     func sync() {
-        let lastIsLink = text.split(whereSeparator: \.isWhitespace).last.map { TextFold.detectURL(String($0)) != nil } ?? false
+        let lastIsLink = text.split(whereSeparator: \.isWhitespace).last.map { TextFold.detectURL(String($0), typed: true) != nil } ?? false
         onQuery(adding || lastIsLink ? "" : text)
     }
 
     // MARK: Actions
 
     func submit() {
-        absorbLinks(includingLast: true)
+        // Return on a bare address ("stripe.com") with nothing else typed and nothing found means: save this link.
+        let alone = !adding && text.split(whereSeparator: \.isWhitespace).count == 1 && (floating || store.items.isEmpty)
+        absorbLinks(includingLast: true, loose: alone)
         guard adding else {
             let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !query.isEmpty { onPlainReturn(query) }
@@ -189,6 +193,7 @@ final class BarModel: ObservableObject {
         }
         var ids: [Item.ID] = []
         var merged = 0
+        var failed = 0
         for item in pending {
             if case .url(let url, let title) = item.capture {
                 if let existing = store.existingLink(url) {
@@ -213,18 +218,26 @@ final class BarModel: ObservableObject {
                 // The same image or file was already here: its words were added to that one.
                 ids += store.lastKnownIDs
                 merged += store.lastKnownIDs.count
+                failed += store.lastFailed
             }
         }
         for folder in folderIDs { store.setFolder(folder, contains: true, for: ids) }
         let count = ids.count
         let bulk = pending.contains { if case .collection = $0.capture { return true }; return false }
+        if failed > 0, count == 0 {
+            // Nothing went in: say so instead of pretending it was there already, and keep what was queued.
+            warning = failed == 1 ? "Kaydedilemedi. Klasörler kaydedilmez; dosyanın okunabildiğini kontrol et."
+                : "\(failed) öğe kaydedilemedi. Klasörler kaydedilmez; dosyaların okunabildiğini kontrol et."
+            shake += 1
+            return
+        }
         let message = count == 0 ? "Bunların hepsi sende zaten var"
             : bulk ? "\(count) görsel eklendi, arka planda iniyor"
             : count == 1
             ? (merged == 1 ? "Zaten vardı, kelimeler eklendi" : "Kaydedildi")
             : merged == count ? "Hepsi zaten vardı, kelimeler eklendi"
             : "\(count - merged) kayıt eklendi" + (merged > 0 ? " · \(merged) tanesi zaten vardı" : "")
-        finish(message)
+        finish(failed > 0 ? message + " · \(failed) öğe kaydedilemedi" : message)
     }
 
     /// ⌘Return: the typed text itself becomes a note. Its own words make it findable.
@@ -251,6 +264,8 @@ final class BarModel: ObservableObject {
 
     private func finish(_ message: String) {
         clear()
+        // A folder picked for one save is not carried over to the next.
+        folderIDs = homeFolders
         focusTick += 1
         flash = message
         onSaved()

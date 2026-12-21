@@ -21,6 +21,7 @@ struct DetailView: View {
     @State private var showText = false
     @State private var keywordHint = false
     @State private var keyMonitor: Any?
+    @State private var player: AVPlayer?
     /// Drives the arrival: the picture glides in from the side it was stepped from.
     @State private var settled = false
     @FocusState private var keywordFocused: Bool
@@ -47,6 +48,7 @@ struct DetailView: View {
             title = item.title
             keywords = item.keywords
             note = item.note
+            if item.kind == .video, let file = store.fileURL(item) { player = AVPlayer(url: file) }
             NSApp.keyWindow?.makeFirstResponder(nil)
             installKeys()
         }
@@ -120,19 +122,19 @@ struct DetailView: View {
             } else { thumbOrIcon }
         case .video:
             if let file = store.fileURL(item) {
-                framed(VideoPlayer(player: AVPlayer(url: file)).aspectRatio(item.aspect ?? 16 / 9, contentMode: .fit))
+                // One player for the visit: made in `body` it would start over at every keystroke in the panel.
+                framed(VideoPlayer(player: player ?? AVPlayer(url: file)).aspectRatio(item.aspect ?? 16 / 9, contentMode: .fit))
             } else { thumbOrIcon }
         case .note:
-            ScrollView {
-                Text(item.note)
-                    .font(.system(size: 18))
-                    .lineSpacing(6)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: 620, alignment: .leading)
-                    .padding(32)
-            }
-            .frame(maxWidth: 700)
-            .glass(in: frameShape)
+            // A note is its text: it can be changed right here.
+            TextEditor(text: $note)
+                .font(.system(size: 18))
+                .lineSpacing(6)
+                .scrollContentBackground(.hidden)
+                .padding(28)
+                .frame(maxWidth: 700)
+                .glass(in: frameShape)
+                .help("Notu burada düzenleyebilirsin; kapatınca kaydedilir.")
         case .link, .file:
             thumbOrIcon
         }
@@ -409,7 +411,9 @@ struct DetailView: View {
         var updated = item
         updated.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.keywords = keywords + Keywords.parse(newKeyword)
-        if item.kind != .note { updated.note = note.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A note emptied by accident keeps its old text rather than becoming nothing.
+        if item.kind != .note || !text.isEmpty { updated.note = text }
         if updated != item { store.update(updated) }
     }
 

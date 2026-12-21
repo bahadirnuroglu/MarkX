@@ -30,6 +30,8 @@ struct MainView: View {
     @State private var selectionAnchor: Item.ID?
     /// The card the arrow keys are on. Return opens it.
     @State private var focusID: Item.ID?
+    /// Where in the list the viewer last was, to know what comes next when its item is deleted.
+    @State private var lastOpenIndex = 0
     @ObservedObject private var settings = AppSettings.shared
     @State private var keyMonitor: Any?
     @Namespace private var segmentSpace
@@ -135,23 +137,10 @@ struct MainView: View {
             NSApp.activate(ignoringOtherApps: true)
             bar.focusTick += 1
         })
-        .onChange(of: store.openRequest) { _, id in
-            guard let id else { return }
-            store.openRequest = nil
-            // The item has to be in the list to be shown, so drop any search or filter first.
-            bar.clear()
-            store.filter = nil
-            store.folderFilter = nil
-            selectedID = id
-        }
-        .onChange(of: store.searchRequest) { _, query in
-            guard let query else { return }
-            store.searchRequest = nil
-            selectedID = nil
-            bar.pending.removeAll()
-            bar.text = query
-            bar.focusTick += 1
-        }
+        .onChange(of: store.openRequest) { _, _ in takeRequests() }
+        .onChange(of: store.searchRequest) { _, _ in takeRequests() }
+        // Asked for while the window was closed: the request was made before this view existed.
+        .onAppear { DispatchQueue.main.async { takeRequests() } }
         .onChange(of: store.items.isEmpty) { _, _ in
             // Belt and braces: keep typing possible when the results appear or run out.
             if selectedID == nil, !bar.text.isEmpty { bar.focusTick += 1 }
@@ -163,10 +152,19 @@ struct MainView: View {
         .onChange(of: selectedID) { _, id in
             bar.enabled = id == nil
             if id == nil { stepDirection = 0 }
+            if let index = selectedIndex { lastOpenIndex = index }
+        }
+        // The open item was deleted: move on to the one that took its place, or close the viewer.
+        // (Left as it was, the viewer vanished but the window behind stayed switched off.)
+        .onChange(of: store.deleteToken) { _, _ in
+            guard selectedID != nil, selectedIndex == nil else { return }
+            let index = min(lastOpenIndex, store.items.count - 1)
+            selectedID = store.items.indices.contains(index) ? store.items[index].id : nil
         }
         .onChange(of: store.folderFilter) { _, folder in
             // Saving while a folder tab is open files the new thing into that folder.
-            bar.folderIDs = folder.map { [$0] } ?? []
+            bar.homeFolders = folder.map { [$0] } ?? []
+            bar.folderIDs = bar.homeFolders
             selection = []
         }
         .onChange(of: store.items.map(\.id)) { _, ids in
@@ -279,6 +277,16 @@ struct MainView: View {
                 }
             }
             StripButton(title: "Sil", symbol: "trash") {
+                // A handful can be undone in passing; a whole shelf deserves a question first.
+                if items.count > 10 {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = "\(items.count) kayıt silinsin mi?"
+                    alert.informativeText = "Sildikten sonra birkaç saniye içinde ⌘Z ile geri alabilirsin; sonra kalıcı olur."
+                    alert.addButton(withTitle: "Sil")
+                    alert.addButton(withTitle: "Vazgeç")
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                }
                 store.delete(items)
                 selection = []
             }
@@ -331,6 +339,25 @@ struct MainView: View {
                 }
             }
             return event
+        }
+    }
+
+    /// "Open this item" / "search for this" from the menu bar, the floating bar or the keyword window.
+    private func takeRequests() {
+        if let id = store.openRequest {
+            store.openRequest = nil
+            // The item has to be in the list to be shown, so drop any search or filter first.
+            bar.clear()
+            store.filter = nil
+            store.folderFilter = nil
+            selectedID = id
+        }
+        if let query = store.searchRequest {
+            store.searchRequest = nil
+            selectedID = nil
+            bar.pending.removeAll()
+            bar.text = query
+            bar.focusTick += 1
         }
     }
 
@@ -446,13 +473,21 @@ struct MainView: View {
                     }
                     .contextMenu {
                         Button("Yeniden Adlandır…") {
-                            if let name = FolderPrompt.ask(title: "Klasörü yeniden adlandır", message: "", value: folder.name, confirm: "Kaydet") {
+                            if let name = FolderPrompt.ask(title: "Klasörü yeniden adlandır", message: "Başka bir klasörün adını veremezsin.", value: folder.name, confirm: "Kaydet") {
                                 store.renameFolder(folder.id, to: name)
                             }
                         }
                         Button("Klasörü Paylaş…") { Backup.shareFolder(folder) }
                         Divider()
-                        Button("Klasörü Sil", role: .destructive) { store.deleteFolder(folder.id) }
+                        Button("Klasörü Sil", role: .destructive) {
+                            let alert = NSAlert()
+                            alert.alertStyle = .warning
+                            alert.messageText = "“\(folder.name)” klasörü silinsin mi?"
+                            alert.informativeText = "İçindeki \(folder.count) kayıt silinmez, kitaplıkta kalır; yalnızca klasör kalkar. Bu geri alınamaz."
+                            alert.addButton(withTitle: "Klasörü Sil")
+                            alert.addButton(withTitle: "Vazgeç")
+                            if alert.runModal() == .alertFirstButtonReturn { store.deleteFolder(folder.id) }
+                        }
                     }
                 }
                 Button {

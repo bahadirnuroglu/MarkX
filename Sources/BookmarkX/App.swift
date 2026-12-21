@@ -82,6 +82,18 @@ struct BookmarkXApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Shortcuts.shared.registerAll()
+        // A shortcut that silently does nothing is the worst kind: say so once, with the way to fix it.
+        if !AppSettings.testing, !Shortcuts.shared.unavailable.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                let taken = Shortcuts.shared.unavailable.map { "\(Shortcuts.shared.display($0)) (\($0.title))" }.joined(separator: ", ")
+                let alert = NSAlert()
+                alert.messageText = "Bir kısayol başka bir uygulamada kullanılıyor"
+                alert.informativeText = "\(taken) MarkX'te çalışmayacak. Ayarlar'dan başka bir kısayol verebilirsin."
+                alert.addButton(withTitle: "Ayarları Aç")
+                alert.addButton(withTitle: "Sonra")
+                if alert.runModal() == .alertFirstButtonReturn { ShortcutsWindow.show() }
+            }
+        }
         LocalBridge.shared.start()
         DebugHooks.run()
         // Quietly, in the background: a weekly backup, and a look for a newer release. Again every six hours
@@ -102,4 +114,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// Something was dropped or captured into the floating bar and never given a keyword: it exists
+    /// only in memory, so quitting would lose it.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let waiting = GlobalBar.shared.model.pending.count
+        guard waiting > 0, !AppSettings.testing else { return .terminateNow }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = waiting == 1 ? "Çubukta kaydedilmemiş bir şey var" : "Çubukta kaydedilmemiş \(waiting) şey var"
+        alert.informativeText = "Kelime yazıp Enter'a basmadığın için henüz kaydedilmedi. Çıkarsan kaybolur."
+        alert.addButton(withTitle: "Çubuğu Aç")
+        alert.addButton(withTitle: "Yine de Çık")
+        if alert.runModal() == .alertFirstButtonReturn {
+            GlobalBar.shared.show()
+            return .terminateCancel
+        }
+        return .terminateNow
+    }
 }

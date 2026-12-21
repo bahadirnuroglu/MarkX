@@ -70,6 +70,49 @@ enum DebugHooks {
                 check("remove takes it off the item that has another word", outcome.removed == 1 && two.flatMap { store.item($0) }?.keywords == ["ikon"])
                 check("remove leaves it where it is the only word", outcome.kept == 1 && one.flatMap { store.item($0) }?.keywords == ["avatar"])
 
+                // the same page under a slightly different address
+                store.add(.url(URL(string: "https://www.example.org/selftest-page/?utm_source=x")!, title: nil), keywords: ["sayfa"])
+                check("same page with www, slash and utm is recognised", store.existingLink(URL(string: "https://example.org/selftest-page")!) != nil)
+                check("a different page is not", store.existingLink(URL(string: "https://example.org/selftest-other")!) == nil)
+                check("a query that matters is kept apart", LibraryStore.canonical(URL(string: "https://a.co/p?id=1")!) != LibraryStore.canonical(URL(string: "https://a.co/p?id=2")!))
+
+                // typed words that look like addresses
+                check("three.js typed is a word", TextFold.detectURL("three.js", typed: true) == nil)
+                check("figma.com typed is a word", TextFold.detectURL("figma.com", typed: true) == nil)
+                check("figma.com/file typed is a link", TextFold.detectURL("figma.com/file", typed: true) != nil)
+                check("https typed is a link", TextFold.detectURL("https://figma.com", typed: true) != nil)
+                check("figma.com pasted is a link", TextFold.detectURL("figma.com") != nil)
+
+                // what cannot be saved is counted, not passed off as known
+                store.add(.files([FileManager.default.temporaryDirectory]), keywords: ["klasor"])
+                check("a folder is counted as failed", store.lastFailed == 1 && store.lastAddedIDs.isEmpty && store.lastKnownIDs.isEmpty)
+
+                // folders
+                if let x = store.createFolder("Selftest A"), let y = store.createFolder("Selftest B") {
+                    store.renameFolder(y.id, to: "selftest a")
+                    check("a folder cannot take another's name", store.folders.first { $0.id == y.id }?.name == "Selftest B")
+                    store.deleteFolder(x.id); store.deleteFolder(y.id)
+                }
+
+                // a picture that cannot be fetched stays a picture and waits to be tried again
+                store.add(.remoteImage(URL(string: "http://127.0.0.1:9/markx-selftest.png")!, page: nil, title: "inmeyen"), keywords: ["inmeyen"])
+                let stuck = store.lastAddedIDs.first
+                try? await Task.sleep(for: .seconds(3))
+                check("a failed download is still an image", stuck.flatMap { store.item($0) }?.kind == .image)
+
+                // a backup written over an older one
+                let backup = FileManager.default.temporaryDirectory.appending(path: "markx-selftest-\(UUID().uuidString).markx")
+                let wroteOnce = (try? await store.exportLibrary(to: backup)) ?? -1
+                let wroteTwice = (try? await store.exportLibrary(to: backup)) ?? -1
+                let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: backup.deletingLastPathComponent().path)) ?? [])
+                    .filter { $0.contains(backup.lastPathComponent) && $0 != backup.lastPathComponent }
+                check("backup can be written twice to one place", wroteOnce == store.total && wroteTwice == store.total && FileManager.default.fileExists(atPath: backup.path))
+                check("no half-written file is left behind", leftovers.isEmpty)
+                try? FileManager.default.removeItem(at: backup)
+
+                check("⌘C is refused as a global shortcut", Shortcuts.isReserved(keyCode: 8, modifiers: 256))
+                check("⌃⌥D is allowed", !Shortcuts.isReserved(keyCode: 2, modifiers: 4096 | 2048))
+
                 check("1.2 is newer than 1.1", AppSettings.isNewer("1.2", than: "1.1"))
                 check("1.10 is newer than 1.9", AppSettings.isNewer("1.10", than: "1.9"))
                 check("1.1 is not newer than 1.1", !AppSettings.isNewer("1.1", than: "1.1"))
@@ -120,6 +163,11 @@ enum DebugHooks {
             }
         }
         if let query = value(after: "--query") { LibraryStore.shared.query = query }
+        // Saves a note and asks for it to be opened before the window exists.
+        if let text = value(after: "--open-note") {
+            LibraryStore.shared.add(.text(text), keywords: ["deneme"])
+            LibraryStore.shared.openRequest = LibraryStore.shared.lastAddedIDs.first
+        }
         if let path = value(after: "--snapshot") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                 MainActor.assumeIsolated {

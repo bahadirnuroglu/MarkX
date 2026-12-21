@@ -14,6 +14,8 @@ struct MenuPanel: View {
     @State private var copiedID: Item.ID?
     /// The row the arrow keys are on.
     @State private var cursor = 0
+    /// Things sitting in the floating bar without a keyword yet: they are saved nowhere until they get one.
+    @State private var waiting = 0
     @FocusState private var searching: Bool
 
     private var searchingNow: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -24,6 +26,7 @@ struct MenuPanel: View {
             if searchingNow {
                 list(title: results.isEmpty ? "Sonuç yok" : "\(results.count) sonuç", items: results)
             } else {
+                if waiting > 0 { waitingRow }
                 if let clipboard, !alreadySaved(clipboard) { clipboardRow(clipboard) }
                 list(title: "Son eklenenler", items: results)
             }
@@ -89,6 +92,30 @@ struct MenuPanel: View {
     }
 
     // MARK: Save
+
+    private var waitingRow: some View {
+        Button {
+            close()
+            GlobalBar.shared.show()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "hourglass").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
+                    .frame(width: 44)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(waiting == 1 ? "Çubukta bir şey bekliyor" : "Çubukta \(waiting) şey bekliyor").font(.system(size: 13, weight: .semibold))
+                    Text("Kelime yazıp Enter'a basana kadar kaydedilmez").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("Aç").font(.system(size: 11, weight: .semibold)).padding(.horizontal, 10).frame(height: 22)
+                    .background(Capsule().fill(Color.white.opacity(0.14)))
+            }
+            .padding(6)
+            .padding(.trailing, 4)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(red: 1, green: 0.78, blue: 0.35).opacity(0.10)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressable)
+    }
 
     /// Only there when the clipboard has something not saved yet: one click (or the shortcut) keeps it.
     private func clipboardRow(_ capture: Capture) -> some View {
@@ -184,6 +211,7 @@ struct MenuPanel: View {
 
     private func prepare() {
         query = ""
+        waiting = GlobalBar.shared.model.pending.count
         clipboard = Capture.fromPasteboard()
         refresh()
         searching = true

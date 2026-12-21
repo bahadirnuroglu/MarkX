@@ -86,8 +86,20 @@ final class Shortcuts: ObservableObject {
     func shortcut(_ action: ShortcutAction) -> Shortcut { current[action] ?? action.standard }
     func display(_ action: ShortcutAction) -> String { shortcut(action).display }
 
+    /// Shortcuts another app already holds: pressing them does nothing here, so it has to be said.
+    @Published private(set) var unavailable: [ShortcutAction] = []
+
     func registerAll() {
-        for action in ShortcutAction.allCases { register(action) }
+        unavailable = ShortcutAction.allCases.filter { !register($0) }
+    }
+
+    /// ⌘C, ⌘V and their like belong to every app; as global shortcuts they would break them everywhere.
+    static func isReserved(keyCode: Int, modifiers: Int) -> Bool {
+        guard modifiers == cmdKey || modifiers == (cmdKey | shiftKey) else { return false }
+        let plain: Set<Int> = [kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_A, kVK_ANSI_Z, kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_S,
+                               kVK_ANSI_N, kVK_ANSI_T, kVK_ANSI_F, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_P, kVK_ANSI_O, kVK_ANSI_R,
+                               kVK_Tab, kVK_Space, kVK_ANSI_Comma]
+        return modifiers == cmdKey ? plain.contains(keyCode) : [kVK_ANSI_Z, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5].contains(keyCode)
     }
 
     /// While a new combination is being recorded, the old ones must not fire.
@@ -108,6 +120,9 @@ final class Shortcuts: ObservableObject {
         if let clash = ShortcutAction.allCases.first(where: { $0 != action && self.shortcut($0).keyCode == shortcut.keyCode && self.shortcut($0).modifiers == shortcut.modifiers }) {
             return "\(shortcut.display) zaten “\(clash.title)” için kullanılıyor."
         }
+        if Self.isReserved(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers) {
+            return "\(shortcut.display) her uygulamanın kendi kısayolu; burada kullanılırsa onlarda çalışmaz. Başka bir kısayol seç."
+        }
         let previous = self.shortcut(action)
         current[action] = shortcut
         guard register(action) else {
@@ -115,6 +130,7 @@ final class Shortcuts: ObservableObject {
             register(action)
             return "\(shortcut.display) kullanılamıyor. Başka bir uygulama almış olabilir, farklı bir kısayol dene."
         }
+        unavailable.removeAll { $0 == action }
         defaults.set(try? JSONEncoder().encode(shortcut), forKey: key(action))
         return nil
     }
@@ -156,6 +172,13 @@ struct ShortcutsView: View {
     @State private var message: String?
     @State private var monitor: Any?
 
+    /// Said in the window for as long as it is true.
+    private var unavailableLine: String? {
+        guard !shortcuts.unavailable.isEmpty else { return nil }
+        let names = shortcuts.unavailable.map { "\(shortcuts.display($0)) (\($0.title))" }.joined(separator: ", ")
+        return "\(names) çalışmıyor: başka bir uygulama aynı kısayolu kullanıyor. Üstüne tıklayıp başka bir kısayol ver."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
@@ -189,9 +212,9 @@ struct ShortcutsView: View {
                 }
             }
             HStack {
-                Text(message ?? "Değiştirmek için kısayola tıkla, yeni tuşlara bas. Esc ile vazgeç.")
+                Text(message ?? unavailableLine ?? "Değiştirmek için kısayola tıkla, yeni tuşlara bas. Esc ile vazgeç.")
                     .font(.system(size: 11))
-                    .foregroundStyle(message == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(red: 1, green: 0.78, blue: 0.35)))
+                    .foregroundStyle(message == nil && unavailableLine == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(red: 1, green: 0.78, blue: 0.35)))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Varsayılana dön") { stop(); shortcuts.reset(); message = nil }
