@@ -16,13 +16,24 @@ Kitaplığın `~/Library/Application Support/BookmarkX/` altında durur; kurulum
 
 ## Tarayıcı eklentisi
 
-Chrome, Dia, Arc, Brave ve Edge'de çalışır.
+Chrome, Dia, Arc, Brave ve Edge'de çalışır. En kolayı uygulamanın içinden: **Dosya › Tarayıcı Eklentisini Kur…** (Ayarlar'da ve tanıtımın son ekranında da var). Klasörü Finder'da açar, adresi panoya kopyalar ve üç adımı gösterir:
 
-1. `chrome://extensions` aç.
+1. Adres çubuğuna `chrome://extensions` yapıştır.
 2. **Developer mode**'u aç.
-3. **Load unpacked** ile ev klasöründeki `MarkX Extension` klasörünü seç (kurulum oraya koyar).
+3. **Load unpacked** ile ev klasöründeki `MarkX Extension` klasörünü seç.
 
-Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **Save to MarkX**. Bir Pinterest panosunun ya da Cosmos koleksiyonunun tamamı için MarkX ikonuna sağ tık › **Save all images on this page** (⌥⇧A).
+Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **MarkX'e Kaydet**. Bir Pinterest panosunun ya da Cosmos koleksiyonunun tamamı için MarkX ikonuna sağ tık › **Bu sayfadaki tüm görselleri kaydet** (⌥⇧A).
+
+Herkese açık bir Pinterest panosu ya da profili için eklenti de gerekmez: linkini çubuğa yapıştır, Enter.
+
+## Ayarlar (⌘,)
+
+- **Kısayollar:** üçü de değiştirilebilir.
+- **Mac açılınca başlat:** kısayollar ve eklenti yalnızca MarkX açıkken çalışır.
+- **Haftalık otomatik yedek:** son dört yedek saklanır. Varsayılan klasör bu Mac'tedir; başka bir disk ya da eşitlenen bir klasör seçersen Mac bozulsa da yedeğin kalır.
+- **Sürüm:** yeni sürüm çıkınca burada ve ana pencerenin sağ üstünde görünür.
+
+Kelimeleri topluca düzeltmek için **Dosya › Kelimeleri Düzenle…** (⌘⇧K): yeniden adlandır, iki kelimeyi birleştir, kaldır.
 
 ## Yeni Mac'e geçiş
 
@@ -41,8 +52,9 @@ Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **Save to MarkX
 | ⌘K | Kitaplıkta ara |
 | ⌘ + kaydırma | Kürede yakınlaş, ızgarada kart boyutu |
 | ⇧ + kaydırma | Kürede sağa sola git |
+| ↑ ↓ ← → | Kartlar arasında gez, ↵ açar |
 
-Üçü de uygulamadan değiştirilebilir: **MarkX › Kısayollar…** (⌘,).
+İlk üçü uygulamadan değiştirilebilir: **MarkX › Ayarlar…** (⌘,).
 
 ## Geliştirme
 
@@ -51,6 +63,8 @@ Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **Save to MarkX
 ./scripts/install.sh     # kaynaktan derleyip /Applications'a kurar
 ./scripts/package.sh     # yayın için build/MarkX.zip (Apple Silicon + Intel)
 ```
+
+Kitaplık kurallarının otomatik testi (boş bir test kitaplığında): `BOOKMARKX_HOME=/tmp/markx-test build/MarkX.app/Contents/MacOS/MarkX --selftest`
 
 Yeni sürüm yayımlamak: `./scripts/package.sh`, sonra `gh release create vX.Y build/MarkX.zip`. Kurulum satırı her zaman en son yayını indirir.
 
