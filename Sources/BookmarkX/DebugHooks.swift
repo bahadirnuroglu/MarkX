@@ -11,6 +11,7 @@ enum DebugHooks {
     private static var panelPreview: NSWindow?
 
     static func run() {
+        Bench.runIfAsked()
         let args = CommandLine.arguments
         func value(after flag: String) -> String? {
             args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }

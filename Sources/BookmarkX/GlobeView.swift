@@ -26,12 +26,16 @@ final class GlobeMotion: NSObject, ObservableObject {
     /// Middle of the globe in window coordinates (top-left origin), to zoom toward the pointer.
     var center = CGPoint.zero
 
+    /// The globe on screen, for the bench.
+    static weak var current: GlobeMotion?
+
     override init() {
         let stored = UserDefaults.standard.double(forKey: Self.zoomKey)
         let start = stored > 0 ? min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, stored)) : 1
         zoom = start
         zoomTarget = start
         super.init()
+        Self.current = self
     }
 
     func move(to value: CGSize) {
@@ -123,6 +127,7 @@ struct GlobeView: View {
     @State private var hovering = false
     /// The card under the pointer comes forward, so it must also draw above its neighbours.
     @State private var liftedID: Item.ID?
+    @State private var hoverID: Item.ID?
 
     /// Pixels between neighbouring cards at the centre of the view.
     private let gap = 14.0
@@ -157,25 +162,44 @@ struct GlobeView: View {
             let _ = motion.enabled = enabled
             let _ = motion.center = CGPoint(x: geo.frame(in: .global).midX, y: geo.frame(in: .global).midY)
             let baseRadius = radius / m.zoom
+            let places = placements(m)
+            let cardSize = CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
             ZStack {
-                ForEach(placements(m)) { place in
-                    GlobeCard(item: place.item, size: CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom), zoom: m.zoom, selected: selection.contains(place.item.id), focused: focus == place.item.id) { lifted in
-                        if lifted { liftedID = place.item.id } else if liftedID == place.item.id { liftedID = nil }
-                    }
-                        .frame(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
+                // Every card is a picture on a layer that the graphics card moves; nothing is laid out again
+                // while the globe turns. (As SwiftUI views, a few hundred cards were rebuilt on every frame.)
+                GlobeLayers(places: places, cardSize: cardSize, zoom: m.zoom, perspective: m.perspective,
+                            selection: selection, focus: focus, lifted: liftedID)
+                // Only the card under the pointer is a live view: it lifts, leans, and has the menu.
+                if let place = places.first(where: { $0.item.id == liftedID }) {
+                    GlobeCard(item: place.item, size: cardSize, zoom: m.zoom, selected: selection.contains(place.item.id), focused: focus == place.item.id)
+                        .frame(width: cardSize.width, height: cardSize.height)
                         .onTapGesture { onOpen(place.item) }
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(place.item.displayTitle)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { onOpen(place.item) }
-                        // One turn that lays the card flat on the sphere where it sits. (Two separate turns,
-                        // each with its own perspective, bent the cards near the edges.)
                         .rotation3DEffect(.radians(place.turn), axis: place.axis, perspective: m.perspective)
                         .scaleEffect(place.scale)
                         .opacity(place.opacity)
                         .offset(x: place.x, y: place.y)
-                        .zIndex(place.depth + (liftedID == place.item.id ? 10 : 0))
+                        .id(place.item.id)
                 }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let point):
+                    let hit = Self.card(at: point, in: geo.size, places: places, cardSize: cardSize)?.item.id
+                    hoverID = hit
+                    if let hit { liftedID = hit } else { settle() }
+                case .ended:
+                    hoverID = nil
+                    settle()
+                }
+            }
+            .onTapGesture { point in
+                if let place = Self.card(at: point, in: geo.size, places: places, cardSize: cardSize) { onOpen(place.item) }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Rectangle())
@@ -229,7 +253,7 @@ struct GlobeView: View {
 
     // MARK: Layout
 
-    private struct Placement: Identifiable {
+    fileprivate struct Placement: Identifiable {
         let item: Item
         let x, y, scale, opacity, depth: Double
         /// The card's tilt as a single rotation: how far, and around what.
@@ -271,6 +295,21 @@ struct GlobeView: View {
         return result
     }
 
+    /// The card whose face is under `point`.
+    private static func card(at point: CGPoint, in size: CGSize, places: [Placement], cardSize: CGSize) -> Placement? {
+        let x = point.x - size.width / 2, y = point.y - size.height / 2
+        return places.first {
+            abs(x - $0.x) < cardSize.width * $0.scale / 2 && abs(y - $0.y) < cardSize.height * $0.scale / 2 && $0.opacity > 0.3
+        }
+    }
+
+    /// The pointer left the card: give it a moment to spring back before it becomes a picture again.
+    private func settle() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            if hoverID == nil { liftedID = nil }
+        }
+    }
+
     private func updateLimit(_ m: Metrics) {
         motion.limit = CGSize(width: Double(columns) / 2 * stepX, height: Double(rows) / 2 * m.stepY)
     }
@@ -293,24 +332,18 @@ struct GlobeView: View {
     }
 }
 
-private struct GlobeCard: View {
+// MARK: Cards
+
+/// What a card looks like. Drawn once into a picture for the globe, and live for the card under the pointer.
+private struct GlobeCardFace: View {
     let item: Item
     let size: CGSize
     /// Everything on the card is measured in these units, so it is drawn at its real size instead of being stretched.
     var zoom = 1.0
     var selected = false
     var focused = false
-    let onLift: (Bool) -> Void
-    @State private var hover = false
-    /// Where the pointer is on the card, from -1 (left/top) to 1 (right/bottom).
-    @State private var lean = CGPoint.zero
-
-    private static let relative: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "tr_TR")
-        formatter.unitsStyle = .short
-        return formatter
-    }()
+    var hover = false
+    let image: CGImage?
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 28 * zoom, style: .continuous) }
 
@@ -325,7 +358,7 @@ private struct GlobeCard: View {
                 }
                 .padding(.horizontal, 9 * zoom)
                 .frame(height: 22 * zoom)
-                .background(Capsule().fill(.ultraThinMaterial))
+                .background(Capsule().fill(Color.black.opacity(0.42)))
                 Spacer(minLength: 0)
                 Text(item.displayTitle)
                     .font(.system(size: 14 * zoom, weight: .semibold))
@@ -339,45 +372,16 @@ private struct GlobeCard: View {
             .padding(14 * zoom)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        // A soft light that follows the pointer across the card.
-        .overlay(
-            RadialGradient(colors: [.white.opacity(0.07), .clear],
-                           center: UnitPoint(x: (lean.x + 1) / 2, y: (lean.y + 1) / 2),
-                           startRadius: 0, endRadius: size.width * 0.7)
-                .blendMode(.plusLighter)
-                .opacity(hover ? 1 : 0)
-                .allowsHitTesting(false)
-        )
+        .frame(width: size.width, height: size.height)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.9 : hover ? 0.3 : 0.14), lineWidth: selected ? 3 : focused ? 2.5 : max(0.5, zoom)))
         .overlay(alignment: .topTrailing) { if selected { SelectedBadge().scaleEffect(max(0.6, zoom), anchor: .topTrailing).padding(12 * zoom) } }
-        .shadow(color: .black.opacity(hover ? 0.7 : 0.5), radius: (hover ? 34 : 18) * zoom, y: (hover ? 22 : 10) * zoom)
-        .contentShape(shape)
-        // Hover: the card rises toward you and leans to follow the pointer, then springs back.
-        .rotation3DEffect(.degrees(Double(lean.x) * -3), axis: (0, 1, 0), perspective: 0.6)
-        .rotation3DEffect(.degrees(Double(lean.y) * 3), axis: (1, 0, 0), perspective: 0.6)
-        .scaleEffect(hover ? 1.035 : 1)
-        .onContinuousHover(coordinateSpace: .local) { phase in
-            switch phase {
-            case .active(let point):
-                if !hover { hover = true; onLift(true) }
-                lean = CGPoint(x: min(1, max(-1, point.x / size.width * 2 - 1)),
-                               y: min(1, max(-1, point.y / size.height * 2 - 1)))
-            case .ended:
-                hover = false
-                lean = .zero
-                onLift(false)
-            }
-        }
-        .animation(.spring(response: 0.34, dampingFraction: 0.62), value: hover)
-        .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.75), value: lean)
-        .contextMenu { ItemActions(item: item) }
     }
 
     @ViewBuilder
     private var face: some View {
-        if let image = ThumbCache.shared.image(named: item.thumbName) {
-            Color.white.overlay(Image(nsImage: image).resizable().scaledToFill())
+        if item.thumbName != nil {
+            Color(white: 0.16).overlay { if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() } }
         } else if item.kind == .note {
             Color(white: 0.16).overlay(alignment: .topLeading) {
                 Text(item.note)
@@ -390,6 +394,301 @@ private struct GlobeCard: View {
         } else {
             Color(white: 0.16).overlay(
                 Image(systemName: item.kind.symbol).font(.system(size: 30 * zoom, weight: .light)).foregroundStyle(.tertiary))
+        }
+    }
+}
+
+/// The card under the pointer: it rises toward you and leans to follow the pointer.
+private struct GlobeCard: View {
+    let item: Item
+    let size: CGSize
+    var zoom = 1.0
+    var selected = false
+    var focused = false
+    @State private var hover = false
+    /// Where the pointer is on the card, from -1 (left/top) to 1 (right/bottom).
+    @State private var lean = CGPoint.zero
+    @State private var image: CGImage?
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 28 * zoom, style: .continuous) }
+
+    var body: some View {
+        GlobeCardFace(item: item, size: size, zoom: zoom, selected: selected, focused: focused, hover: hover,
+                      image: image ?? item.thumbName.flatMap { ThumbCache.shared.ready(named: $0, pixels: GlobeCardStore.thumbPixels(size.width * 2)) })
+            // A soft light that follows the pointer across the card.
+            .overlay {
+                if hover {
+                    RadialGradient(colors: [.white.opacity(0.07), .clear],
+                                   center: UnitPoint(x: (lean.x + 1) / 2, y: (lean.y + 1) / 2),
+                                   startRadius: 0, endRadius: size.width * 0.7)
+                        .blendMode(.plusLighter)
+                        .clipShape(shape)
+                        .allowsHitTesting(false)
+                }
+            }
+            .shadow(color: .black.opacity(hover ? 0.7 : 0), radius: hover ? 34 * zoom : 0, y: hover ? 22 * zoom : 0)
+            .contentShape(shape)
+            .rotation3DEffect(.degrees(Double(lean.x) * -3), axis: (0, 1, 0), perspective: 0.6)
+            .rotation3DEffect(.degrees(Double(lean.y) * 3), axis: (1, 0, 0), perspective: 0.6)
+            .scaleEffect(hover ? 1.035 : 1)
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let point):
+                    hover = true
+                    lean = CGPoint(x: min(1, max(-1, point.x / size.width * 2 - 1)),
+                                   y: min(1, max(-1, point.y / size.height * 2 - 1)))
+                case .ended:
+                    hover = false
+                    lean = .zero
+                }
+            }
+            .animation(.spring(response: 0.34, dampingFraction: 0.62), value: hover)
+            .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.75), value: lean)
+            .contextMenu { ItemActions(item: item) }
+            .onDrag { ItemActions.dragProvider(for: item) }
+            .task(id: item.thumbName) {
+                guard let name = item.thumbName else { return }
+                image = await ThumbCache.shared.prepare(named: name, pixels: GlobeCardStore.thumbPixels(size.width * 2))
+            }
+    }
+}
+
+// MARK: Layers
+
+/// Card pictures, made once per card and size, kept while there is room.
+@MainActor
+private final class GlobeCardStore {
+    static let shared = GlobeCardStore()
+    private let cache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 360 * 1024 * 1024
+        return cache
+    }()
+
+    /// The card picture is asked for in steps of size, so a slow zoom doesn't redraw every card at every step.
+    static func step(_ pixelWidth: Double) -> Int { Int((log(max(8, pixelWidth)) / log(1.18)).rounded()) }
+    static func width(ofStep step: Int) -> Double { pow(1.18, Double(step)) }
+    /// Small cards are made from a small unpacking of the thumbnail, large ones from all of it.
+    nonisolated static func thumbPixels(_ pixelWidth: Double) -> Int { pixelWidth > 560 ? 1000 : pixelWidth > 260 ? 640 : 320 }
+
+    static func key(_ item: Item, step: Int, selected: Bool, focused: Bool) -> String {
+        "\(item.id)|\(step)|\(selected ? 1 : 0)\(focused ? 1 : 0)|\(item.title.hashValue)|\(item.thumbName ?? "-")|\(item.kind.rawValue)"
+    }
+
+    func picture(_ key: String) -> CGImage? { cache.object(forKey: key as NSString) }
+
+    /// Draws the card as it would appear at `step`. On the main thread, a few milliseconds each: callers ration it.
+    func draw(_ item: Item, key: String, step: Int, aspect: Double, selected: Bool, focused: Bool, image: CGImage?, scale: Double) -> CGImage? {
+        let pixelWidth = Self.width(ofStep: step)
+        let width = pixelWidth / scale
+        let zoom = width / GlobeLayerView.baseCardWidth
+        let renderer = ImageRenderer(content: GlobeCardFace(item: item, size: CGSize(width: width, height: width * aspect), zoom: zoom,
+                                                            selected: selected, focused: focused, image: image))
+        renderer.scale = scale
+        renderer.isOpaque = false
+        guard let picture = renderer.cgImage else { return nil }
+        cache.setObject(picture, forKey: key as NSString, cost: picture.bytesPerRow * picture.height)
+        return picture
+    }
+}
+
+private struct GlobeLayers: NSViewRepresentable {
+    let places: [GlobeView.Placement]
+    let cardSize: CGSize
+    let zoom: Double
+    let perspective: Double
+    let selection: Set<Item.ID>
+    let focus: Item.ID?
+    let lifted: Item.ID?
+
+    func makeNSView(context: Context) -> GlobeLayerView { GlobeLayerView() }
+
+    func updateNSView(_ view: GlobeLayerView, context: Context) {
+        view.show(places, cardSize: cardSize, zoom: zoom, perspective: perspective, selection: selection, focus: focus, lifted: lifted)
+    }
+}
+
+final class GlobeLayerView: NSView {
+    /// The card width that `zoom` 1 stands for is not fixed (it follows the window), so sizes are passed in; this
+    /// is only the unit the face's own measurements (type, corners) are scaled against.
+    nonisolated(unsafe) static var baseCardWidth = 300.0
+
+    private final class Card {
+        let layer = CALayer()
+        var key = ""
+        var wanted = ""
+        var item: Item
+        var step = 0
+        var selected = false, focused = false
+        init(item: Item) { self.item = item }
+    }
+
+    private var cards: [Item.ID: Card] = [:]
+    private var queue: [Item.ID] = []
+    private var loading: Set<String> = []
+    private var draining = false
+    private var lastZoom = 0.0
+    private var zoomChanged = 0.0
+    private var settleTimer: Timer?
+    private var aspect = 0.76
+    private var last: (places: [GlobeView.Placement], cardSize: CGSize, zoom: Double, perspective: Double, selection: Set<Item.ID>, focus: Item.ID?, lifted: Item.ID?)?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.masksToBounds = false
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // Clicks, hovering and scrolling belong to the SwiftUI views around this one.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        if let last { show(last.places, cardSize: last.cardSize, zoom: last.zoom, perspective: last.perspective, selection: last.selection, focus: last.focus, lifted: last.lifted) }
+    }
+
+    fileprivate func show(_ places: [GlobeView.Placement], cardSize: CGSize, zoom: Double, perspective: Double,
+                          selection: Set<Item.ID>, focus: Item.ID?, lifted: Item.ID?) {
+        last = (places, cardSize, zoom, perspective, selection, focus, lifted)
+        guard let root = layer, cardSize.width > 1 else { return }
+        let now = CACurrentMediaTime()
+        if abs(zoom - lastZoom) > 0.0005 {
+            lastZoom = zoom
+            zoomChanged = now
+            // Once the zoom comes to rest the cards are drawn again at their new size, so type stays sharp.
+            settleTimer?.invalidate()
+            settleTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.layout() }
+            }
+        }
+        let zooming = now - zoomChanged < 0.14
+        aspect = cardSize.height / cardSize.width
+        Self.baseCardWidth = cardSize.width / zoom
+        let scale = window?.backingScaleFactor ?? 2
+        let step = GlobeCardStore.step(cardSize.width * scale)
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        let depth = max(cardSize.width, cardSize.height) / max(0.0001, perspective)
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        var seen = Set<Item.ID>()
+        seen.reserveCapacity(places.count)
+        for place in places {
+            let id = place.item.id
+            seen.insert(id)
+            let card: Card
+            if let existing = cards[id] {
+                card = existing
+                card.item = place.item
+            } else {
+                card = Card(item: place.item)
+                card.layer.backgroundColor = CGColor(gray: 0.16, alpha: 1)
+                card.layer.contentsGravity = .resize
+                card.layer.masksToBounds = true
+                card.layer.minificationFilter = .trilinear
+                card.layer.allowsEdgeAntialiasing = true
+                root.addSublayer(card.layer)
+                cards[id] = card
+            }
+            let selected = selection.contains(id), focused = focus == id
+            let wanted = GlobeCardStore.key(place.item, step: step, selected: selected, focused: focused)
+            if card.wanted != wanted {
+                card.wanted = wanted
+                card.step = step
+                card.selected = selected
+                card.focused = focused
+            }
+            if card.key != wanted {
+                if let ready = GlobeCardStore.shared.picture(wanted) {
+                    card.layer.contents = ready
+                    card.layer.backgroundColor = nil
+                    card.key = wanted
+                } else if !zooming || card.key.isEmpty {
+                    request(id)
+                }
+            }
+            let layer = card.layer
+            layer.bounds = CGRect(origin: .zero, size: cardSize)
+            layer.cornerRadius = card.key.isEmpty ? 28 * zoom : 0
+            layer.position = CGPoint(x: centre.x + place.x, y: centre.y + place.y)
+            layer.opacity = id == lifted ? 0 : Float(place.opacity)
+            // One turn that lays the card flat on the sphere where it sits, seen from `depth` away.
+            var eye = CATransform3DIdentity
+            eye.m34 = -1 / depth
+            // (A layer turns the other way round from a SwiftUI view for the same angle.)
+            var t = CATransform3DMakeRotation(-place.turn, place.axis.x, place.axis.y, place.axis.z)
+            t = CATransform3DConcat(t, eye)
+            t = CATransform3DConcat(t, CATransform3DMakeScale(place.scale, place.scale, 1))
+            layer.transform = t
+        }
+        if cards.count != seen.count {
+            for (id, card) in cards where !seen.contains(id) {
+                card.layer.removeFromSuperlayer()
+                cards[id] = nil
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func request(_ id: Item.ID) {
+        guard let card = cards[id] else { return }
+        let wanted = card.wanted
+        guard !loading.contains(wanted) else { return }
+        loading.insert(wanted)
+        if let name = card.item.thumbName {
+            let pixels = GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step))
+            Task { @MainActor [weak self] in
+                _ = await ThumbCache.shared.prepare(named: name, pixels: pixels)
+                self?.enqueue(id)
+            }
+        } else {
+            enqueue(id)
+        }
+    }
+
+    private func enqueue(_ id: Item.ID) {
+        queue.append(id)
+        drain()
+    }
+
+    /// Draws waiting cards a few at a time, so a screenful arriving at once never holds up a frame.
+    private func drain() {
+        guard !draining, !queue.isEmpty else { return }
+        draining = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.draining = false
+                let start = CACurrentMediaTime()
+                let scale = self.window?.backingScaleFactor ?? 2
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                while !self.queue.isEmpty, CACurrentMediaTime() - start < 0.004 {
+                    let id = self.queue.removeFirst()
+                    guard let card = self.cards[id] else { continue }
+                    let wanted = card.wanted
+                    self.loading.remove(wanted)
+                    guard card.key != wanted else { continue }
+                    let image = card.item.thumbName.flatMap {
+                        ThumbCache.shared.ready(named: $0, pixels: GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step)))
+                    }
+                    let picture = GlobeCardStore.shared.picture(wanted)
+                        ?? GlobeCardStore.shared.draw(card.item, key: wanted, step: card.step, aspect: self.aspect,
+                                                      selected: card.selected, focused: card.focused, image: image, scale: scale)
+                    if let picture {
+                        card.layer.contents = picture
+                        card.layer.backgroundColor = nil
+                        card.layer.cornerRadius = 0
+                        card.key = wanted
+                    }
+                }
+                CATransaction.commit()
+                self.drain()
+            }
         }
     }
 }

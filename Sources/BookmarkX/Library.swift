@@ -964,10 +964,55 @@ final class LibraryStore: ObservableObject {
     }
 }
 
-final class ThumbCache {
+final class ThumbCache: @unchecked Sendable {
     static let shared = ThumbCache()
     var dir: URL?
     private let cache = NSCache<NSString, NSImage>()
+
+    // Cards: pictures already unpacked, at the size a card needs, made off the main thread.
+    // (An NSImage from a file is only unpacked when first drawn, on the main thread, in the middle of a scroll.)
+    private let ready: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 320 * 1024 * 1024
+        return cache
+    }()
+    private let work = DispatchQueue(label: "markx.thumbs", qos: .userInitiated, attributes: .concurrent)
+    private let gate = DispatchSemaphore(value: 4)
+    static let cardPixels = 640
+
+    func ready(named name: String, pixels: Int = ThumbCache.cardPixels) -> CGImage? { ready.object(forKey: "\(name)@\(pixels)" as NSString) }
+
+    func prepare(named name: String, pixels: Int = ThumbCache.cardPixels) async -> CGImage? {
+        if let hit = ready(named: name, pixels: pixels) { return hit }
+        guard let dir else { return nil }
+        let url = dir.appending(path: name)
+        return await withCheckedContinuation { done in
+            work.async { [self] in
+                gate.wait()
+                defer { gate.signal() }
+                if let hit = ready(named: name, pixels: pixels) { done.resume(returning: hit); return }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: pixels,
+                ]
+                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    done.resume(returning: nil)
+                    return
+                }
+                ready.setObject(image, forKey: "\(name)@\(pixels)" as NSString, cost: image.bytesPerRow * image.height)
+                done.resume(returning: image)
+            }
+        }
+    }
+
+    /// A thumbnail was made again (new picture for the same item).
+    func forget(_ name: String) {
+        for pixels in [320, 640, 1000] { ready.removeObject(forKey: "\(name)@\(pixels)" as NSString) }
+        cache.removeObject(forKey: name as NSString)
+    }
 
     func image(named name: String?) -> NSImage? {
         guard let name, let dir else { return nil }

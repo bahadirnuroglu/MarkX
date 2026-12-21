@@ -934,6 +934,28 @@ struct MasonryGrid: View {
     }
 }
 
+/// A card's picture: there at once if it was seen before, otherwise unpacked in the background and faded in.
+struct ThumbImage: View {
+    let name: String
+    @State private var image: CGImage?
+
+    var body: some View {
+        let shown = image ?? ThumbCache.shared.ready(named: name)
+        ZStack {
+            if let shown {
+                Image(decorative: shown, scale: 1).resizable().scaledToFill().transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.easeOut(duration: 0.18), value: image == nil)
+        .task(id: name) {
+            guard ThumbCache.shared.ready(named: name) == nil else { return }
+            image = nil
+            image = await ThumbCache.shared.prepare(named: name)
+        }
+    }
+}
+
 struct CardView: View {
     let item: Item
     var selected = false
@@ -952,10 +974,12 @@ struct CardView: View {
             face.padding([.top, .horizontal], 6)
             footer
         }
-        .glass(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        // A plain fill, not live glass: there are hundreds of these, and each pane of real glass is
+        // recomputed by the system on every frame of a scroll. Glass stays on the bars, where there are few.
+        .background(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Color.white.opacity(0.075)))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                .strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.85 : hover ? 0.35 : 0), lineWidth: selected ? 3 : focused ? 2 : 1)
+                .strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.85 : hover ? 0.35 : 0.09), lineWidth: selected ? 3 : focused ? 2 : 1)
         )
         .overlay(alignment: .topTrailing) { if selected { SelectedBadge().padding(14) } }
         .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -966,10 +990,10 @@ struct CardView: View {
 
     @ViewBuilder
     private var face: some View {
-        if let image = ThumbCache.shared.image(named: item.thumbName) {
-            Color.white
+        if let thumb = item.thumbName {
+            Color.white.opacity(0.06)
                 .aspectRatio(item.layoutAspect, contentMode: .fit)
-                .overlay(Image(nsImage: image).resizable().scaledToFill())
+                .overlay(ThumbImage(name: thumb))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius - 6, style: .continuous))
         } else if item.kind == .note {
             Text(item.note)
