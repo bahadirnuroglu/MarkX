@@ -17,6 +17,8 @@ struct IntroView: View {
     @State private var keyMonitor: Any?
     /// Real pictures for the cards, when there are any (see `IntroPictures`).
     @State private var pictures: [IntroPictures.Picture] = []
+    /// Offered on the last screen, on unless turned off: MarkX has to be running for any of this to work.
+    @State private var startWithMac = true
 
     /// Debug: `--intro-step <n>` starts on that screen, `--intro-at <seconds>` holds its loop on one moment.
     private static let debugStep: Int? = value(after: "--intro-step").flatMap { Int($0) }
@@ -36,6 +38,7 @@ struct IntroView: View {
             Page(title: "Gördüğünü kaydet.", line: "Link, görsel, ekran görüntüsü. Bırak ya da yapıştır, bir kelime yaz."),
             Page(title: "Bir kelimeyle bul.", line: "Yazdığın kelimeyle, rengiyle ya da görseldeki yazıyla."),
             Page(title: "Her yerden.", line: "Hangi uygulamada olursan ol, \(shortcuts.display(.bar)) çubuğu açar."),
+            Page(title: "Tarayıcıdan tek tıkla.", line: "Bir sayfada, linkte ya da görselde sağ tık: MarkX'e Kaydet."),
         ]
     }
 
@@ -130,10 +133,30 @@ struct IntroView: View {
                         }
                         .buttonStyle(.pressable)
                         .hoverLift(scale: 1.03)
-                        // Said once, quietly, on the way out.
-                        Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(step == pages.count - 1 ? 0.4 : 0))
+                        // On the way out: the two things left to set up, and the one thing to know.
+                        VStack(spacing: 10) {
+                            HStack(spacing: 18) {
+                                Button { ExtensionHelp.install() } label: {
+                                    Label("Eklentiyi kur", systemImage: "puzzlepiece.extension")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.85))
+                                        .padding(.horizontal, 14).frame(height: 30)
+                                        .background(Capsule().fill(Color.white.opacity(0.12)))
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.pressable)
+                                Toggle(isOn: $startWithMac) {
+                                    Text("Mac açılınca başlat").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                                }
+                                .toggleStyle(.checkbox)
+                                .help("Kısayollar ve eklenti yalnızca MarkX açıkken çalışır.")
+                            }
+                            Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
+                                .font(.system(size: 12))
+                                .foregroundStyle(.white.opacity(0.4))
+                        }
+                        .opacity(step == pages.count - 1 ? 1 : 0)
+                        .allowsHitTesting(step == pages.count - 1)
                     }
                     .padding(.bottom, 34)
                 }
@@ -167,7 +190,12 @@ struct IntroView: View {
     }
 
     private func next() {
-        if step >= pages.count - 1 { onFinish() } else { go(to: step + 1) }
+        if step >= pages.count - 1 {
+            if startWithMac, !AppSettings.shared.launchAtLogin { AppSettings.shared.setLaunchAtLogin(true) }
+            onFinish()
+        } else {
+            go(to: step + 1)
+        }
     }
 
     private func go(to index: Int) {
@@ -180,24 +208,24 @@ struct IntroView: View {
     // MARK: Timing
 
     /// 0 → 1 between `a` and `b`, eased.
-    private static func ramp(_ t: Double, _ a: Double, _ b: Double) -> Double {
+    static func ramp(_ t: Double, _ a: Double, _ b: Double) -> Double {
         let x = min(1, max(0, (t - a) / (b - a)))
         return x * x * (3 - 2 * x)
     }
 
     /// 1 between `from` and `to`, fading in and out.
-    private static func window(_ t: Double, _ from: Double, _ to: Double, fade: Double = 0.3) -> Double {
+    static func window(_ t: Double, _ from: Double, _ to: Double, fade: Double = 0.3) -> Double {
         ramp(t, from, from + fade) * (1 - ramp(t, to - fade, to))
     }
 
     /// Overshoots a little and settles: for things that land.
-    private static func pop(_ t: Double, _ a: Double, _ duration: Double = 0.5) -> Double {
+    static func pop(_ t: Double, _ a: Double, _ duration: Double = 0.5) -> Double {
         let x = min(1, max(0, (t - a) / duration))
         let c1 = 1.70158, c3 = c1 + 1
         return 1 + c3 * pow(x - 1, 3) + c1 * pow(x - 1, 2)
     }
 
-    private static func typed(_ text: String, _ t: Double, from: Double, to: Double) -> String {
+    static func typed(_ text: String, _ t: Double, from: Double, to: Double) -> String {
         let shown = Int((Double(text.count) * min(1, max(0, (t - from) / (to - from)))).rounded(.down))
         return String(text.prefix(shown))
     }
@@ -209,12 +237,13 @@ struct IntroView: View {
         switch step {
         case 0: save(time.truncatingRemainder(dividingBy: 7.4))
         case 1: find(time.truncatingRemainder(dividingBy: 7.6))
-        default: anywhere(time.truncatingRemainder(dividingBy: 7.0))
+        case 2: anywhere(time.truncatingRemainder(dividingBy: 7.0))
+        default: browser(time.truncatingRemainder(dividingBy: 7.2))
         }
     }
 
     /// The film's light: the cyan and blue of its ripple, as a soft pool under whatever is on stage.
-    private func glow(_ strength: Double, width: CGFloat = 520, height: CGFloat = 150) -> some View {
+    func glow(_ strength: Double, width: CGFloat = 520, height: CGFloat = 150) -> some View {
         ZStack {
             Ellipse().fill(Color(red: 0.05, green: 0.30, blue: 1.0)).frame(width: width, height: height).blur(radius: 70)
             Ellipse().fill(Color(red: 0.25, green: 0.95, blue: 1.0)).frame(width: width * 0.5, height: height * 0.4).blur(radius: 44)
@@ -225,7 +254,7 @@ struct IntroView: View {
     }
 
     /// The bar every scene is built around: the app's own, with the light of what it holds under it.
-    private func bar(symbol: String, text: String, placeholder: String, caret: Bool, lit: Double = 0,
+    func bar(symbol: String, text: String, placeholder: String, caret: Bool, lit: Double = 0,
                      @ViewBuilder leading: () -> some View = { EmptyView() },
                      @ViewBuilder trailing: () -> some View = { EmptyView() }) -> some View {
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -273,7 +302,7 @@ struct IntroView: View {
     }
 
     /// A card for the scenes: one of the real pictures when there are any, a drawn stand-in otherwise.
-    private func thing(_ index: Int, fallback: MiniCard.Kind, width: CGFloat, height: CGFloat) -> MiniCard {
+    func thing(_ index: Int, fallback: MiniCard.Kind, width: CGFloat, height: CGFloat) -> MiniCard {
         MiniCard(kind: fallback, image: pictures.isEmpty ? nil : pictures[index % pictures.count].image, width: width, height: height)
     }
 
@@ -442,9 +471,91 @@ struct IntroView: View {
     }
 }
 
+extension IntroView {
+    /// 4. In the browser: right-click something, choose MarkX, and it is in the bar.
+    func browser(_ t: Double) -> some View {
+        let menu = Self.pop(t, 1.3, 0.45)
+        let pick = Self.ramp(t, 2.3, 2.6)
+        let fly = Self.ramp(t, 2.9, 3.7)
+        let words = Self.typed("ilham", t, from: 4.0, to: 4.6)
+        let saved = Self.ramp(t, 5.2, 5.45)
+        let out = 1 - Self.ramp(t, 6.6, 7.1)
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return ZStack {
+            // a page in a browser, with a picture on it
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { _ in Circle().fill(Color.white.opacity(0.22)).frame(width: 9, height: 9) }
+                    Capsule().fill(Color.white.opacity(0.10)).frame(height: 18).padding(.leading, 12)
+                }
+                HStack(alignment: .top, spacing: 14) {
+                    thing(3, fallback: .photo, width: 250, height: 170)
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.8 * pick * (1 - fly)), lineWidth: 2))
+                    VStack(alignment: .leading, spacing: 9) {
+                        Capsule().fill(Color.white.opacity(0.55)).frame(width: 150, height: 10)
+                        Capsule().fill(Color.white.opacity(0.22)).frame(width: 190, height: 7)
+                        Capsule().fill(Color.white.opacity(0.22)).frame(width: 160, height: 7)
+                        Capsule().fill(Color.white.opacity(0.22)).frame(width: 120, height: 7)
+                    }
+                    .padding(.top, 8)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(16)
+            .frame(width: 520, height: 250)
+            .background(shape.fill(LinearGradient(colors: [Color(white: 0.16), Color(white: 0.08)], startPoint: .top, endPoint: .bottom)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [Color.white.opacity(0.28), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom)))
+            .shadow(color: .black.opacity(0.6), radius: 30, y: 20)
+            .offset(y: -62)
+
+            // the context menu, opening where the pointer is
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(["Görseli yeni sekmede aç", "Görseli kopyala", "MarkX'e Kaydet"], id: \.self) { title in
+                    let ours = title.hasPrefix("MarkX")
+                    HStack(spacing: 8) {
+                        if ours { Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)) }
+                        Text(title).font(.system(size: 13, weight: ours ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(ours && pick > 0.5 ? Color.black : Color.white.opacity(ours ? 1 : 0.6))
+                    .padding(.horizontal, 10)
+                    .frame(width: 196, height: 28)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(ours ? pick : 0)))
+                }
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(white: 0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.white.opacity(0.18)))
+            .shadow(color: .black.opacity(0.6), radius: 22, y: 12)
+            .scaleEffect(max(0.001, menu), anchor: .topLeading)
+            .opacity(min(1, max(0, menu)) * (1 - Self.ramp(t, 2.75, 2.95)))
+            .offset(x: -6, y: -40)
+
+            glow(0.14 + 0.5 * Self.window(t, 3.2, 6.2, fade: 0.5)).offset(y: 120)
+            bar(symbol: saved > 0.5 ? "checkmark.circle.fill" : "tag", text: saved > 0.5 ? "Kaydedildi" : words,
+                placeholder: fly > 0.9 ? "Hangi kelimeyle ararsın?" : "Link yapıştır, görsel bırak",
+                caret: fly > 0.95 && saved < 0.5 && Int(t * 2.2) % 2 == 0,
+                lit: Self.window(t, 3.5, 4.1, fade: 0.25) * 0.7 + Self.window(t, 5.1, 5.8, fade: 0.2),
+                leading: {
+                    thing(3, fallback: .photo, width: 40, height: 28)
+                        .opacity(Self.ramp(t, 3.55, 3.75) * (1 - saved))
+                        .frame(width: fly > 0.9 && saved < 0.5 ? 40 : 0)
+                })
+                .offset(y: 132)
+            // the picture itself, on its way from the page to the bar
+            thing(3, fallback: .photo, width: 250, height: 170)
+                .scaleEffect(1 - 0.84 * fly)
+                .offset(x: -119 - 93 * fly, y: -47 + 179 * fly * fly)
+                .opacity(Self.ramp(t, 2.85, 2.95) * (1 - Self.ramp(t, 3.55, 3.75)))
+                .shadow(color: .black.opacity(0.5), radius: 20, y: 12)
+        }
+        .opacity(out * Self.ramp(t, 0, 0.3))
+    }
+}
+
 /// A saved thing, drawn with enough in it to be recognised: a page, a poster, a palette, a photo…
 /// These stand in for a new user's library, which is still empty.
-private struct MiniCard: View {
+struct MiniCard: View {
     enum Kind { case site, poster, palette, photo, app, type, mono }
     let kind: Kind
     /// A real picture to show instead of the drawn face.

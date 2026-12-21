@@ -113,6 +113,8 @@ struct GlobeView: View {
     /// False while something covers the globe (the viewer), so scrolling there doesn't turn it.
     let enabled: Bool
     var selection: Set<Item.ID> = []
+    /// The card the arrow keys are on: it is ringed, and the globe turns to bring it to the middle.
+    var focus: Item.ID?
     let onOpen: (Item) -> Void
 
     @StateObject private var motion = GlobeMotion()
@@ -157,7 +159,7 @@ struct GlobeView: View {
             let baseRadius = radius / m.zoom
             ZStack {
                 ForEach(placements(m)) { place in
-                    GlobeCard(item: place.item, size: CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom), zoom: m.zoom, selected: selection.contains(place.item.id)) { lifted in
+                    GlobeCard(item: place.item, size: CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom), zoom: m.zoom, selected: selection.contains(place.item.id), focused: focus == place.item.id) { lifted in
                         if lifted { liftedID = place.item.id } else if liftedID == place.item.id { liftedID = nil }
                     }
                         .frame(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
@@ -210,6 +212,13 @@ struct GlobeView: View {
             .onChange(of: items.count) { _, _ in
                 updateLimit(m)
                 motion.nudge(.zero)
+            }
+            .onChange(of: focus) { _, id in
+                guard let id, let index = items.firstIndex(where: { $0.id == id }) else { return }
+                let row = index / columns, column = index % columns
+                let stagger = row.isMultiple(of: 2) ? 0.0 : 0.5
+                motion.move(to: CGSize(width: -(Double(column) - Double(columns - 1) / 2 + stagger) * stepX,
+                                       height: -(Double(row) - Double(rows - 1) / 2) * m.stepY))
             }
             .onDisappear {
                 if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
@@ -290,6 +299,7 @@ private struct GlobeCard: View {
     /// Everything on the card is measured in these units, so it is drawn at its real size instead of being stretched.
     var zoom = 1.0
     var selected = false
+    var focused = false
     let onLift: (Bool) -> Void
     @State private var hover = false
     /// Where the pointer is on the card, from -1 (left/top) to 1 (right/bottom).
@@ -339,7 +349,7 @@ private struct GlobeCard: View {
                 .allowsHitTesting(false)
         )
         .clipShape(shape)
-        .overlay(shape.strokeBorder(Color.white.opacity(selected ? 1 : hover ? 0.3 : 0.14), lineWidth: selected ? 3 : max(0.5, zoom)))
+        .overlay(shape.strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.9 : hover ? 0.3 : 0.14), lineWidth: selected ? 3 : focused ? 2.5 : max(0.5, zoom)))
         .overlay(alignment: .topTrailing) { if selected { SelectedBadge().scaleEffect(max(0.6, zoom), anchor: .topTrailing).padding(12 * zoom) } }
         .shadow(color: .black.opacity(hover ? 0.7 : 0.5), radius: (hover ? 34 : 18) * zoom, y: (hover ? 22 : 10) * zoom)
         .contentShape(shape)

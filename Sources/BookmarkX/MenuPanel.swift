@@ -157,7 +157,9 @@ struct MenuPanel: View {
                 Button("Yeni Kayıt (\(shortcuts.display(.bar)))") { close(); GlobalBar.shared.show() }
                 Button("Ekrandan Bölge Al (\(shortcuts.display(.screenshot)))") { close(); Screenshot.capture() }
                 Divider()
-                Button("Kısayollar…") { close(); ShortcutsWindow.show() }
+                Button("Ayarlar…") { close(); ShortcutsWindow.show() }
+                Button("Tarayıcı Eklentisini Kur…") { close(); ExtensionHelp.install() }
+                Button("Kelimeleri Düzenle…") { close(); KeywordsWindow.show() }
                 Divider()
                 Button("Paylaşılan Klasörü Aç…") { close(); Backup.openSharedWithPanel() }
                 Button("Kütüphaneyi Yedekle…") { close(); Backup.exportWithPanel() }

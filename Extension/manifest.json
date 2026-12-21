@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MarkX",
-  "version": "0.4.1",
-  "description": "Save the current page, a link, an image, or every image on a page to MarkX on your Mac.",
+  "version": "0.5.0",
+  "description": "Sayfayı, linki, görseli ya da bir sayfadaki tüm görselleri Mac'indeki MarkX'e kaydeder.",
   "permissions": [
     "activeTab",
     "contextMenus",
@@ -15,7 +15,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Save to MarkX",
+    "default_title": "MarkX'e Kaydet",
     "default_icon": {
       "16": "icon16.png",
       "32": "icon32.png",
@@ -29,14 +29,14 @@
         "default": "Alt+Shift+B",
         "mac": "Alt+Shift+B"
       },
-      "description": "Save this page to MarkX"
+      "description": "Bu sayfayı MarkX'e kaydet"
     },
     "save-all": {
       "suggested_key": {
         "default": "Alt+Shift+A",
         "mac": "Alt+Shift+A"
       },
-      "description": "Save all images on this page to MarkX"
+      "description": "Bu sayfadaki tüm görselleri MarkX'e kaydet"
     }
   },
   "icons": {

@@ -45,12 +45,16 @@ struct BookmarkXApp: App {
                 Button("Kütüphaneyi Yedekle…") { Backup.exportWithPanel() }
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Button("Yedekten İçe Aktar…") { Backup.importWithPanel() }
+                Divider()
+                Button("Tarayıcı Eklentisini Kur…") { ExtensionHelp.install() }
+                Button("Kelimeleri Düzenle…") { KeywordsWindow.show() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
             }
         }
 
         .commands {
             CommandGroup(replacing: .appSettings) {
-                Button("Kısayollar…") { ShortcutsWindow.show() }
+                Button("Ayarlar…") { ShortcutsWindow.show() }
                     .keyboardShortcut(",")
             }
             CommandGroup(replacing: .help) {
@@ -80,6 +84,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Shortcuts.shared.registerAll()
         LocalBridge.shared.start()
         DebugHooks.run()
+        // Quietly, in the background: a weekly backup, and a look for a newer release. Again every six hours
+        // for a Mac that is never restarted.
+        Task { @MainActor in
+            while true {
+                await AppSettings.shared.backUpIfDue()
+                await AppSettings.shared.checkForUpdate()
+                try? await Task.sleep(for: .seconds(6 * 3600))
+            }
+        }
     }
 
     /// A .markx file double-clicked in Finder (or dropped on the Dock icon): look inside before importing.

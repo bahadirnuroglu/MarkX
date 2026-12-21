@@ -10,9 +10,9 @@ async function send(payload, tabId) {
       body: JSON.stringify(payload),
     });
     if (!response.ok) throw new Error(String(response.status));
-    flash(tabId, "✓", "#1f9d55", "Save to MarkX");
+    flash(tabId, "✓", "#1f9d55", "MarkX'e Kaydet");
   } catch {
-    flash(tabId, "!", "#d64545", "MarkX isn't running. Open the app and try again.");
+    flash(tabId, "!", "#d64545", "MarkX açık değil. Uygulamayı açıp yeniden dene.");
   }
 }
 
@@ -33,13 +33,13 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "save",
-      title: "Save to MarkX",
+      title: "MarkX'e Kaydet",
       contexts: ["page", "link", "image", "video", "selection"],
     });
     // On the toolbar icon's own menu, so the page menu keeps its single entry.
     chrome.contextMenus.create({
       id: "save-all",
-      title: "Save all images on this page",
+      title: "Bu sayfadaki tüm görselleri kaydet",
       contexts: ["action"],
     });
   });
@@ -126,12 +126,12 @@ async function saveAll(tab) {
     const [run] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: collectImages });
     const result = run?.result;
     if (!result || result.items.length === 0) {
-      flash(tab.id, "0", "#d64545", "No images found on this page.");
+      flash(tab.id, "0", "#d64545", "Bu sayfada görsel bulunamadı.");
       return;
     }
     await send({ items: result.items, title: result.title, url: tab.url }, tab.id);
   } catch {
-    flash(tab.id, "!", "#d64545", "This page can't be read.");
+    flash(tab.id, "!", "#d64545", "Bu sayfa okunamıyor.");
   }
 }
 

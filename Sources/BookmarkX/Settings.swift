@@ -1,0 +1,248 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+/// The few things that are set once and then left alone: starting with the Mac, keeping a backup,
+/// the browser extension, and knowing when there is a newer MarkX.
+@MainActor
+final class AppSettings: ObservableObject {
+    static let shared = AppSettings()
+
+    /// True while running against a test library: nothing here should touch the real Mac then.
+    static let testing = ProcessInfo.processInfo.environment["BOOKMARKX_HOME"] != nil
+
+    @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
+    @Published var autoBackup: Bool = UserDefaults.standard.object(forKey: "backup.auto") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoBackup, forKey: "backup.auto") }
+    }
+    @Published private(set) var backupFolder: URL = AppSettings.storedFolder
+    @Published private(set) var lastBackup: Date? = UserDefaults.standard.object(forKey: "backup.last") as? Date
+    @Published private(set) var newerVersion: String?
+    @Published var message: String?
+
+    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
+
+    // MARK: Start with the Mac
+
+    /// Shortcuts and the browser extension only work while MarkX is running, so it should be.
+    func setLaunchAtLogin(_ on: Bool) {
+        guard !Self.testing else { return }
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            message = nil
+        } catch {
+            message = "Mac açılışına eklenemedi. Sistem Ayarları › Genel › Giriş Öğeleri'nden MarkX'i elle ekleyebilirsin."
+        }
+        launchAtLogin = SMAppService.mainApp.status == .enabled
+    }
+
+    // MARK: Backup
+
+    private static var defaultFolder: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "BookmarkX/Backups", directoryHint: .isDirectory)
+    }
+
+    private static var storedFolder: URL {
+        UserDefaults.standard.string(forKey: "backup.folder").map { URL(fileURLWithPath: $0, isDirectory: true) } ?? defaultFolder
+    }
+
+    var backupFolderIsDefault: Bool { backupFolder.path == Self.defaultFolder.path }
+
+    func chooseBackupFolder() {
+        let panel = NSOpenPanel()
+        panel.title = "Yedek klasörü"
+        panel.message = "Başka bir diskte ya da eşitlenen bir klasörde (iCloud Drive, Dropbox) olursa bu Mac bozulsa da yedeğin kalır."
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Seç"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        UserDefaults.standard.set(url.path, forKey: "backup.folder")
+        backupFolder = url
+        Task { await backUpNow() }
+    }
+
+    /// Once a week, quietly. The four newest are kept.
+    func backUpIfDue() async {
+        guard !Self.testing, autoBackup, LibraryStore.shared.total > 0 else { return }
+        if let lastBackup, Date().timeIntervalSince(lastBackup) < 7 * 24 * 3600 { return }
+        await backUpNow()
+    }
+
+    @discardableResult
+    func backUpNow() async -> Bool {
+        let fm = FileManager.default
+        let stamp = Date().formatted(.iso8601.year().month().day())
+        let file = backupFolder.appending(path: "MarkX otomatik yedek \(stamp).\(Backup.fileExtension)")
+        do {
+            try fm.createDirectory(at: backupFolder, withIntermediateDirectories: true)
+            _ = try await LibraryStore.shared.exportLibrary(to: file)
+            lastBackup = Date()
+            UserDefaults.standard.set(lastBackup, forKey: "backup.last")
+            let old = ((try? fm.contentsOfDirectory(at: backupFolder, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.lastPathComponent.hasPrefix("MarkX otomatik yedek ") && $0.pathExtension == Backup.fileExtension }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            for extra in old.dropFirst(4) { try? fm.removeItem(at: extra) }
+            message = nil
+            return true
+        } catch {
+            message = "Yedek yazılamadı. Klasöre erişilebildiğini kontrol et ya da başka bir klasör seç."
+            return false
+        }
+    }
+
+    // MARK: Updates
+
+    /// Asks GitHub what the newest release is. At most once a day; says nothing about this Mac.
+    func checkForUpdate() async {
+        guard !Self.testing else { return }
+        let defaults = UserDefaults.standard
+        if let seen = defaults.string(forKey: "update.seen"), Self.isNewer(seen, than: Self.version) { newerVersion = seen }
+        if let last = defaults.object(forKey: "update.checked") as? Date, Date().timeIntervalSince(last) < 24 * 3600 { return }
+        guard let url = URL(string: "https://api.github.com/repos/bahadirnuroglu/MarkX/releases/latest") else { return }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let tag = json["tag_name"] as? String else { return }
+        defaults.set(Date(), forKey: "update.checked")
+        let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        defaults.set(latest, forKey: "update.seen")
+        newerVersion = Self.isNewer(latest, than: Self.version) ? latest : nil
+    }
+
+    static func isNewer(_ a: String, than b: String) -> Bool {
+        let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
+        for index in 0..<max(x.count, y.count) {
+            let p = index < x.count ? x[index] : 0, q = index < y.count ? y[index] : 0
+            if p != q { return p > q }
+        }
+        return false
+    }
+
+    static let updateCommand = "curl -fsSL https://raw.githubusercontent.com/bahadirnuroglu/MarkX/main/scripts/get.sh | bash"
+
+    func showUpdate() {
+        guard let newerVersion else { return }
+        let alert = NSAlert()
+        alert.messageText = "MarkX \(newerVersion) çıktı"
+        alert.informativeText = "Sende \(Self.version) var. Güncellemek için Terminal'i aç, komutu yapıştır ve Enter'a bas. Kitaplığına dokunulmaz.\n\n\(Self.updateCommand)"
+        alert.addButton(withTitle: "Komutu kopyala")
+        alert.addButton(withTitle: "Sonra")
+        if alert.runModal() == .alertFirstButtonReturn {
+            ItemActions.copy(string: Self.updateCommand)
+        }
+    }
+}
+
+/// Getting the browser extension in: it can't install itself, so this does everything up to the last click.
+@MainActor
+enum ExtensionHelp {
+    static var folder: URL { FileManager.default.homeDirectoryForCurrentUser.appending(path: "MarkX Extension", directoryHint: .isDirectory) }
+
+    static func install() {
+        let fm = FileManager.default
+        // Chrome loads it from a normal folder, so the copy inside the app is put in the home folder.
+        if let bundled = Bundle.main.resourceURL?.appending(path: "Extension", directoryHint: .isDirectory),
+           fm.fileExists(atPath: bundled.path) {
+            try? fm.removeItem(at: folder)
+            try? fm.copyItem(at: bundled, to: folder)
+        }
+        guard fm.fileExists(atPath: folder.path) else {
+            let alert = NSAlert()
+            alert.messageText = "Eklenti dosyaları bulunamadı"
+            alert.informativeText = "MarkX'i kurulum satırıyla yeniden kur; eklenti onunla birlikte gelir."
+            alert.runModal()
+            return
+        }
+        ItemActions.copy(string: "chrome://extensions")
+        NSWorkspace.shared.activateFileViewerSelecting([folder])
+        let alert = NSAlert()
+        alert.messageText = "Tarayıcı eklentisini kur"
+        alert.informativeText = """
+        Chrome, Dia, Arc, Brave ve Edge'de çalışır. Klasör Finder'da açıldı, adres de panoya kopyalandı:
+
+        1. Tarayıcının adres çubuğuna yapıştır (chrome://extensions) ve Enter'a bas.
+        2. Sağ üstteki “Developer mode” anahtarını aç.
+        3. “Load unpacked”e bas ve Finder'da seçili duran “MarkX Extension” klasörünü seç.
+
+        Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › MarkX'e Kaydet.
+        """
+        alert.addButton(withTitle: "Tamam")
+        alert.runModal()
+    }
+}
+
+/// ⌘, — shortcuts on top, then the things above.
+struct SettingsView: View {
+    @ObservedObject private var settings = AppSettings.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ShortcutsView()
+            Divider().opacity(0.4).padding(.horizontal, 22)
+            VStack(alignment: .leading, spacing: 16) {
+                row("Mac açılınca başlat", "Kısayollar ve tarayıcı eklentisi yalnızca MarkX açıkken çalışır.") {
+                    Toggle("", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) }))
+                        .labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                row("Haftalık otomatik yedek", backupLine) {
+                    Toggle("", isOn: $settings.autoBackup).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                }
+                HStack(spacing: 8) {
+                    small("Klasörü değiştir…") { settings.chooseBackupFolder() }
+                    small("Şimdi yedekle") { Task { await settings.backUpNow() } }
+                    small("Klasörü göster") {
+                        try? FileManager.default.createDirectory(at: settings.backupFolder, withIntermediateDirectories: true)
+                        NSWorkspace.shared.open(settings.backupFolder)
+                    }
+                }
+                .padding(.top, -6)
+                row("Tarayıcı eklentisi", "Sağ tıkla kaydet; bir panonun ya da koleksiyonun tamamını tek seferde al.") {
+                    small("Kur…") { ExtensionHelp.install() }
+                }
+                row("Sürüm \(AppSettings.version)", settings.newerVersion.map { "\($0) çıktı." } ?? "Güncelsin.") {
+                    if settings.newerVersion != nil { small("Güncelle…") { settings.showUpdate() } }
+                }
+                if let message = settings.message {
+                    Text(message).font(.system(size: 11)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+        }
+        .frame(width: 460)
+    }
+
+    private var backupLine: String {
+        let place = settings.backupFolderIsDefault ? "Bu Mac'te saklanıyor; başka bir disk ya da eşitlenen bir klasör seçersen Mac bozulsa da kalır."
+            : settings.backupFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        guard let last = settings.lastBackup else { return "Henüz alınmadı. " + place }
+        let when = last.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "tr_TR")))
+        return "Son yedek: \(when). " + place
+    }
+
+    private func row(_ title: String, _ detail: String, @ViewBuilder trailing: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 13, weight: .semibold))
+                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            trailing()
+        }
+    }
+
+    private func small(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 12).frame(height: 26)
+                .background(Capsule().fill(Color.white.opacity(0.12)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+    }
+}

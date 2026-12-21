@@ -210,6 +210,9 @@ final class BarModel: ObservableObject {
             } else {
                 store.add(item.capture, keywords: keywords)
                 ids += store.lastAddedIDs
+                // The same image or file was already here: its words were added to that one.
+                ids += store.lastKnownIDs
+                merged += store.lastKnownIDs.count
             }
         }
         for folder in folderIDs { store.setFolder(folder, contains: true, for: ids) }
@@ -219,7 +222,8 @@ final class BarModel: ObservableObject {
             : bulk ? "\(count) görsel eklendi, arka planda iniyor"
             : count == 1
             ? (merged == 1 ? "Zaten vardı, kelimeler eklendi" : "Kaydedildi")
-            : "\(count) kayıt eklendi" + (merged > 0 ? " · \(merged) tanesi zaten vardı" : "")
+            : merged == count ? "Hepsi zaten vardı, kelimeler eklendi"
+            : "\(count - merged) kayıt eklendi" + (merged > 0 ? " · \(merged) tanesi zaten vardı" : "")
         finish(message)
     }
 

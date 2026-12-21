@@ -137,11 +137,11 @@ enum ShortcutsWindow {
         if window == nil {
             let fresh = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
-            fresh.title = "Kısayollar"
+            fresh.title = "Ayarlar"
             fresh.titlebarAppearsTransparent = true
             fresh.isReleasedWhenClosed = false
             fresh.backgroundColor = NSColor(white: 0.09, alpha: 1)
-            fresh.contentViewController = NSHostingController(rootView: ShortcutsView().preferredColorScheme(.dark))
+            fresh.contentViewController = NSHostingController(rootView: SettingsView().preferredColorScheme(.dark))
             fresh.center()
             window = fresh
         }

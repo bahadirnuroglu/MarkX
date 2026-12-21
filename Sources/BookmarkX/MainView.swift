@@ -28,6 +28,9 @@ struct MainView: View {
     /// Items picked with ⌘-click / ⇧-click for an action on all of them.
     @State private var selection: Set<Item.ID> = []
     @State private var selectionAnchor: Item.ID?
+    /// The card the arrow keys are on. Return opens it.
+    @State private var focusID: Item.ID?
+    @ObservedObject private var settings = AppSettings.shared
     @State private var keyMonitor: Any?
     @Namespace private var segmentSpace
     @Namespace private var modeSpace
@@ -172,7 +175,10 @@ struct MainView: View {
         .onAppear {
             AppActions.openMain = { openWindow(id: "main") }
             bar.onQuery = { store.query = $0 }
-            bar.onPlainReturn = { _ in if let first = store.items.first { selectedID = first.id } }
+            bar.onPlainReturn = { _ in
+                if let focusID, store.items.contains(where: { $0.id == focusID }) { selectedID = focusID }
+                else if let first = store.items.first { selectedID = first.id }
+            }
             bar.onEscape = {
                 guard !selection.isEmpty else { return false }
                 selection = []
@@ -307,7 +313,56 @@ struct MainView: View {
                 selection = []
                 return nil
             }
+            // Arrow keys walk the cards. Up and down always; left and right only while nothing is
+            // typed, since there they move the caret. Return opens the card they are on.
+            let plain = event.modifierFlags.intersection([.command, .option, .control]).isEmpty
+            if plain, bar.pending.isEmpty, !store.items.isEmpty {
+                switch event.keyCode {
+                case 125: moveFocus(dx: 0, dy: 1); return nil
+                case 126: moveFocus(dx: 0, dy: -1); return nil
+                case 124 where bar.text.isEmpty: moveFocus(dx: 1, dy: 0); return nil
+                case 123 where bar.text.isEmpty: moveFocus(dx: -1, dy: 0); return nil
+                case 36, 76:
+                    if let focusID, store.items.contains(where: { $0.id == focusID }) { selectedID = focusID; return nil }
+                case 53 where focusID != nil && bar.text.isEmpty:
+                    focusID = nil
+                    return nil
+                default: break
+                }
+            }
             return event
+        }
+    }
+
+    /// Where each card is, in columns: the grid's own masonry, or the globe's rows.
+    private var cardColumns: [[Item.ID]] {
+        if globeMode {
+            let count = max(1, Int((Double(store.items.count) * 1.6).squareRoot().rounded(.up)))
+            var columns = Array(repeating: [Item.ID](), count: count)
+            for (index, item) in store.items.enumerated() { columns[index % count].append(item.id) }
+            return columns
+        }
+        return MasonryGrid.split(store.items, columns: shownColumns).map { $0.map(\.id) }
+    }
+
+    private func moveFocus(dx: Int, dy: Int) {
+        let columns = cardColumns
+        guard let current = focusID,
+              let column = columns.firstIndex(where: { $0.contains(current) }),
+              let row = columns[column].firstIndex(of: current) else {
+            focusID = store.items.first?.id
+            return
+        }
+        if dy != 0 {
+            let next = row + dy
+            if columns[column].indices.contains(next) { focusID = columns[column][next] }
+        } else {
+            let next = column + dx
+            guard columns.indices.contains(next), !columns[next].isEmpty else { return }
+            // the card at about the same height in the neighbouring column
+            let share = columns[column].count > 1 ? Double(row) / Double(columns[column].count - 1) : 0
+            let target = globeMode ? min(row, columns[next].count - 1) : Int((share * Double(columns[next].count - 1)).rounded())
+            focusID = columns[next][target]
         }
     }
 
@@ -357,6 +412,9 @@ struct MainView: View {
 
             GlassGroup(spacing: 8) {
                 BarButton(symbol: "tray.and.arrow.down", help: "Yer imlerini içe aktar (⌘⇧I)") { store.showImport = true }
+                if let newer = settings.newerVersion {
+                    BarButton(symbol: "arrow.down.circle.fill", help: "MarkX \(newer) çıktı. Güncelle…") { settings.showUpdate() }
+                }
             }
             .fixedSize()
         }
@@ -510,19 +568,26 @@ struct MainView: View {
                 )
             }
         } else if globeMode {
-            GlobeView(items: store.items, enabled: selectedID == nil, selection: selection) { tap($0) }
+            GlobeView(items: store.items, enabled: selectedID == nil, selection: selection, focus: focusID) { tap($0) }
                 .padding(.top, 30)
                 .padding(.bottom, 70)
         } else {
             GeometryReader { geo in
+                ScrollViewReader { proxy in
                 ScrollView {
                     let fitting = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(geo.size.width / 360)))
-                    MasonryGrid(items: store.items, columns: gridColumns == 0 ? fitting : gridColumns, selection: selection) { item in
+                    MasonryGrid(items: store.items, columns: gridColumns == 0 ? fitting : gridColumns, selection: selection, focus: focusID) { item in
                         tap(item)
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, 64)
                     .padding(.bottom, 120)
+                }
+                // Keep the card the arrows are on in view.
+                .onChange(of: focusID) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
+                }
                 }
                 .onAppear { autoColumns = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(geo.size.width / 360))) }
                 .onChange(of: geo.size.width) { _, width in
@@ -794,11 +859,13 @@ struct MasonryGrid: View {
     let items: [Item]
     let columns: Int
     var selection: Set<Item.ID> = []
+    var focus: Item.ID?
     let onOpen: (Item) -> Void
     private let spacing: CGFloat = 16
 
     /// Always drops the next item into the currently shortest column.
-    private var split: [[Item]] {
+    static func split(_ items: [Item], columns: Int) -> [[Item]] {
+        let columns = max(1, columns)
         var result = Array(repeating: [Item](), count: columns)
         var heights = Array(repeating: 0.0, count: columns)
         for item in items {
@@ -810,13 +877,16 @@ struct MasonryGrid: View {
     }
 
     var body: some View {
-        let split = split
+        let split = Self.split(items, columns: columns)
         HStack(alignment: .top, spacing: spacing) {
             ForEach(0..<columns, id: \.self) { column in
                 LazyVStack(spacing: spacing) {
                     ForEach(split[column]) { item in
-                        CardView(item: item, selected: selection.contains(item.id))
+                        CardView(item: item, selected: selection.contains(item.id), focused: focus == item.id)
+                            .id(item.id)
                             .onTapGesture { onOpen(item) }
+                            // Out to another app: the file itself, or the link.
+                            .onDrag { ItemActions.dragProvider(for: item) }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(item.displayTitle)
                             .accessibilityAddTraits(.isButton)
@@ -832,6 +902,7 @@ struct MasonryGrid: View {
 struct CardView: View {
     let item: Item
     var selected = false
+    var focused = false
     @State private var hover = false
 
     private static let relative: RelativeDateTimeFormatter = {
@@ -849,7 +920,7 @@ struct CardView: View {
         .glass(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                .strokeBorder(Color.white.opacity(selected ? 1 : hover ? 0.35 : 0), lineWidth: selected ? 3 : 1)
+                .strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.85 : hover ? 0.35 : 0), lineWidth: selected ? 3 : focused ? 2 : 1)
         )
         .overlay(alignment: .topTrailing) { if selected { SelectedBadge().padding(14) } }
         .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
@@ -938,6 +1009,16 @@ struct ItemActions: View {
         }
         Divider()
         Button("Sil", role: .destructive) { ItemActions.confirmDelete(item, in: store) }
+    }
+
+    /// What leaves the app when a card is dragged out: the file itself if there is one, otherwise the link or the note.
+    static func dragProvider(for item: Item) -> NSItemProvider {
+        if let file = LibraryStore.shared.fileURL(item), let provider = NSItemProvider(contentsOf: file) {
+            provider.suggestedName = item.displayTitle
+            return provider
+        }
+        if let link = item.url.flatMap(URL.init(string:)) { return NSItemProvider(object: link as NSURL) }
+        return NSItemProvider(object: item.note as NSString)
     }
 
     static func copy(string: String) {

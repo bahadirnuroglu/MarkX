@@ -35,6 +35,8 @@ struct DetailView: View {
                     .scaleEffect(settled || arrival != 0 ? 1 : 1.04)
                     .contentShape(Rectangle())
                     .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
+                    // Out to another app: the file itself, or the link.
+                    .onDrag { ItemActions.dragProvider(for: item) }
                 panel.frame(width: 320)
             }
             .padding(.horizontal, 24)

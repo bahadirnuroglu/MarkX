@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import ImageIO
 import LinkPresentation
@@ -73,7 +74,7 @@ final class LibraryStore: ObservableObject {
         // Pick up work a previous run didn't finish: failed previews get another try.
         try? db.run("UPDATE items SET enriched = 0 WHERE enriched = 2")
         pumpPreviews()
-        Task { await analyzeBacklog(); await recolorIfNeeded() }
+        Task { await analyzeBacklog(); await recolorIfNeeded(); await fingerprintBacklog() }
     }
 
     // MARK: Reading
@@ -202,6 +203,66 @@ final class LibraryStore: ObservableObject {
         }.prefix(limit))
     }
 
+    // MARK: Keywords, across the whole library
+
+    private func everyItem() -> [Item] {
+        (try? db.query("SELECT \(Self.columns) FROM items i", map: Self.item(from:))) ?? []
+    }
+
+    /// Every keyword in use and how many items carry it, most used first.
+    func keywordCounts() -> [(word: String, count: Int)] {
+        var counts: [String: (word: String, count: Int)] = [:]
+        for item in everyItem() {
+            for word in item.keywords {
+                let key = TextFold.fold(word)
+                counts[key] = (counts[key]?.word ?? word, (counts[key]?.count ?? 0) + 1)
+            }
+        }
+        return counts.values.sorted { $0.count != $1.count ? $0.count > $1.count : $0.word.localizedCaseInsensitiveCompare($1.word) == .orderedAscending }
+    }
+
+    /// Renames a keyword everywhere. Renaming it to one that exists merges the two. Returns how many items changed.
+    @discardableResult
+    func renameKeyword(_ old: String, to raw: String) -> Int {
+        let new = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: " ")
+        guard !new.isEmpty else { return 0 }
+        let from = TextFold.fold(old), to = TextFold.fold(new)
+        var changed = 0
+        try? db.exec("BEGIN")
+        for var item in everyItem() where item.keywords.contains(where: { TextFold.fold($0) == from }) {
+            var words: [String] = []
+            for word in item.keywords {
+                let folded = TextFold.fold(word)
+                let next = folded == from ? new : word
+                if !words.contains(where: { TextFold.fold($0) == TextFold.fold(next) }) { words.append(folded == to ? new : next) }
+            }
+            item.keywords = words
+            save(item, reload: false)
+            changed += 1
+        }
+        try? db.exec("COMMIT")
+        reload()
+        return changed
+    }
+
+    /// Takes a keyword off everything, except items it is the only keyword of (they would be unfindable).
+    /// Returns how many lost it and how many kept it for that reason.
+    @discardableResult
+    func removeKeyword(_ word: String) -> (removed: Int, kept: Int) {
+        let target = TextFold.fold(word)
+        var removed = 0, kept = 0
+        try? db.exec("BEGIN")
+        for var item in everyItem() where item.keywords.contains(where: { TextFold.fold($0) == target }) {
+            guard item.keywords.count > 1 else { kept += 1; continue }
+            item.keywords.removeAll { TextFold.fold($0) == target }
+            save(item, reload: false)
+            removed += 1
+        }
+        try? db.exec("COMMIT")
+        reload()
+        return (removed, kept)
+    }
+
     /// Saves a link, or, if it is already here, adds the new keywords to it. Returns true when merged.
     @discardableResult
     func addLink(_ url: URL, title: String? = nil, keywords: [String]) -> Bool {
@@ -242,7 +303,7 @@ final class LibraryStore: ObservableObject {
         return (try? db.query("SELECT \(Self.columns) FROM items i ORDER BY i.created DESC LIMIT ?", [limit], map: Self.item(from:))) ?? []
     }
 
-    private func item(_ id: String) -> Item? {
+    func item(_ id: String) -> Item? {
         (try? db.query("SELECT \(Self.columns) FROM items i WHERE i.id = ?", [id], map: Self.item(from:)))?.first
     }
 
@@ -273,6 +334,34 @@ final class LibraryStore: ObservableObject {
         return tokens.isEmpty ? nil : tokens.joined(separator: " ")
     }
 
+    // MARK: Fingerprints
+
+    /// A file's contents, boiled down: two files with the same one are the same file.
+    nonisolated static func fingerprint(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func itemWith(fingerprint: String) -> Item.ID? {
+        try? db.exec("CREATE TABLE IF NOT EXISTS file_hashes(hash TEXT PRIMARY KEY, item_id TEXT)")
+        return (try? db.query("SELECT h.item_id FROM file_hashes h JOIN items i ON i.id = h.item_id WHERE h.hash = ?", [fingerprint]) { $0.string(0) ?? "" })?.first
+    }
+
+    private func remember(fingerprint: String, for id: Item.ID) {
+        try? db.exec("CREATE TABLE IF NOT EXISTS file_hashes(hash TEXT PRIMARY KEY, item_id TEXT)")
+        try? db.run("INSERT OR REPLACE INTO file_hashes(hash, item_id) VALUES(?, ?)", [fingerprint, id])
+    }
+
+    /// Fingerprints for what was saved before there were any, so those are recognised too. Once.
+    private func fingerprintBacklog() async {
+        try? db.exec("CREATE TABLE IF NOT EXISTS file_hashes(hash TEXT PRIMARY KEY, item_id TEXT)")
+        let rows = (try? db.query("SELECT id, file FROM items WHERE file IS NOT NULL AND id NOT IN (SELECT item_id FROM file_hashes)") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        for (id, name) in rows {
+            let url = filesDir.appending(path: name)
+            let hash = await Task.detached(priority: .utility) { (try? Data(contentsOf: url, options: .mappedIfSafe)).map(Self.fingerprint) }.value
+            if let hash { try? db.run("INSERT OR IGNORE INTO file_hashes(hash, item_id) VALUES(?, ?)", [hash, id]) }
+        }
+    }
+
     // MARK: Writing
 
     func add(_ capture: Capture, keywords: [String]) {
@@ -287,11 +376,19 @@ final class LibraryStore: ObservableObject {
             pumpPreviews()
 
         case .image(let data):
+            // The very same picture again: add the words to the one already here instead of keeping two.
+            let hash = Self.fingerprint(data)
+            if let existing = itemWith(fingerprint: hash) {
+                addKeywords(keywords, to: [existing])
+                lastKnownIDs.append(existing)
+                return
+            }
             var item = Item.new(.image, keywords: keywords)
             let name = item.id + "." + Self.imageExtension(data)
             guard (try? data.write(to: filesDir.appending(path: name))) != nil else { return }
             item.fileName = name
             save(item)
+            remember(fingerprint: hash, for: item.id)
             lastAddedIDs.append(item.id)
             Task { await makeThumb(item.id) }
 
@@ -306,13 +403,20 @@ final class LibraryStore: ObservableObject {
             for url in urls {
                 var isDir: ObjCBool = false
                 guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                let hash = (try? Data(contentsOf: url, options: .mappedIfSafe)).map(Self.fingerprint)
+                if let hash, let existing = itemWith(fingerprint: hash) {
+                    addKeywords(keywords, to: [existing])
+                    lastKnownIDs.append(existing)
+                    continue
+                }
                 var item = Item.new(Self.kind(of: url), title: url.deletingPathExtension().lastPathComponent, keywords: keywords)
                 let ext = url.pathExtension.isEmpty ? "" : "." + url.pathExtension.lowercased()
                 let name = item.id + ext
                 guard (try? FileManager.default.copyItem(at: url, to: filesDir.appending(path: name))) != nil else { continue }
                 item.fileName = name
                 save(item)
-            lastAddedIDs.append(item.id)
+                if let hash { remember(fingerprint: hash, for: item.id) }
+                lastAddedIDs.append(item.id)
                 Task { await makeThumb(item.id) }
             }
 

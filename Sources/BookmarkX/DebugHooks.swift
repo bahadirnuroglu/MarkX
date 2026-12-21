@@ -22,6 +22,62 @@ enum DebugHooks {
             let outcome = LibraryStore.shared.importBookmarks(parsed, foldersAsKeywords: true)
             print("import: parsed \(parsed.count), added \(outcome.added), skipped \(outcome.skipped)")
         }
+        // --settings / --keywords: open that window, so it can be captured.
+        if args.contains("--settings") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ShortcutsWindow.show() } }
+        if args.contains("--keywords") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { KeywordsWindow.show() } }
+        // --selftest: exercise the library's rules that have no screen of their own, print the results, quit.
+        if args.contains("--selftest") {
+            Task { @MainActor in
+                let store = LibraryStore.shared
+                var failures = 0
+                func check(_ name: String, _ ok: Bool) { print((ok ? "PASS " : "FAIL ") + name); if !ok { failures += 1 } }
+                func png(_ gray: CGFloat) -> Data {
+                    let image = NSImage(size: NSSize(width: 40, height: 30), flipped: false) { rect in
+                        NSColor(white: gray, alpha: 1).setFill(); rect.fill(); return true
+                    }
+                    return NSBitmapImageRep(data: image.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+                }
+                let before = store.total
+                let a = png(0.2)
+                store.add(.image(a), keywords: ["bir"])
+                let first = store.lastAddedIDs.first
+                check("image is saved", store.lastAddedIDs.count == 1 && store.total == before + 1)
+                store.add(.image(a), keywords: ["iki"])
+                check("same image again makes no new item", store.lastAddedIDs.isEmpty && store.total == before + 1)
+                check("same image again is reported as known", store.lastKnownIDs == [first].compactMap { $0 })
+                check("its words are added to the first", first.flatMap { store.item($0) }?.keywords == ["bir", "iki"])
+                store.add(.image(png(0.7)), keywords: ["bir"])
+                check("a different image is saved", store.lastAddedIDs.count == 1 && store.total == before + 2)
+                let file = FileManager.default.temporaryDirectory.appending(path: "markx-selftest-\(UUID().uuidString).png")
+                try? png(0.45).write(to: file)
+                store.add(.files([file]), keywords: ["dosya"])
+                check("file is saved", store.lastAddedIDs.count == 1)
+                store.add(.files([file]), keywords: ["tekrar"])
+                check("same file again makes no new item", store.lastAddedIDs.isEmpty && store.lastKnownIDs.count == 1)
+                try? FileManager.default.removeItem(at: file)
+
+                store.add(.url(URL(string: "https://example.org/selftest-1")!, title: nil), keywords: ["avatar"])
+                let one = store.lastAddedIDs.first
+                store.add(.url(URL(string: "https://example.org/selftest-2")!, title: nil), keywords: ["avatars", "ikon"])
+                let two = store.lastAddedIDs.first
+                check("counts see both words", store.keywordCounts().contains { $0.word == "avatars" && $0.count == 1 })
+                let changed = store.renameKeyword("avatars", to: "avatar")
+                check("rename changes one item", changed == 1)
+                check("renamed item has the new word once", two.flatMap { store.item($0) }?.keywords == ["avatar", "ikon"])
+                check("the two words are now one", store.keywordCounts().first { $0.word == "avatar" }?.count == 2
+                      && !store.keywordCounts().contains { $0.word == "avatars" })
+                let outcome = store.removeKeyword("avatar")
+                check("remove takes it off the item that has another word", outcome.removed == 1 && two.flatMap { store.item($0) }?.keywords == ["ikon"])
+                check("remove leaves it where it is the only word", outcome.kept == 1 && one.flatMap { store.item($0) }?.keywords == ["avatar"])
+
+                check("1.2 is newer than 1.1", AppSettings.isNewer("1.2", than: "1.1"))
+                check("1.10 is newer than 1.9", AppSettings.isNewer("1.10", than: "1.9"))
+                check("1.1 is not newer than 1.1", !AppSettings.isNewer("1.1", than: "1.1"))
+                check("1.1 is not newer than 1.2", !AppSettings.isNewer("1.1", than: "1.2"))
+                print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
+                exit(failures == 0 ? 0 : 1)
+            }
+        }
         // --export <path> / --restore <path>: run a backup round trip without the panels, then quit.
         if let path = value(after: "--export") {
             Task { @MainActor in
