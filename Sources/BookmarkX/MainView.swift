@@ -1099,6 +1099,9 @@ struct ItemActions: View {
         if let link = item.url.flatMap(URL.init(string:)) {
             Button("Tarayıcıda Aç") { NSWorkspace.shared.open(link) }
             Button("Linki Kopyala") { ItemActions.copy(string: link.absoluteString) }
+            if item.kind == .link {
+                Button("Önizlemeye Sayfanın Görüntüsünü Koy") { Task { await store.shootCover(for: item.id) } }
+            }
         }
         if let file = store.fileURL(item) {
             Button("Aç") { NSWorkspace.shared.open(file) }

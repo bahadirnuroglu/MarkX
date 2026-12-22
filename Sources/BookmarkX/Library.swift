@@ -81,7 +81,7 @@ final class LibraryStore: ObservableObject {
         // Pick up work a previous run didn't finish: failed previews get another try.
         try? db.run("UPDATE items SET enriched = 0 WHERE enriched = 2")
         pumpPreviews()
-        Task { await analyzeBacklog(); await recolorIfNeeded(); await fingerprintBacklog(); await resumeDownloads() }
+        Task { await analyzeBacklog(); await recolorIfNeeded(); await fingerprintBacklog(); await resumeDownloads(); await coverBacklog() }
     }
 
     // MARK: Reading
@@ -923,30 +923,162 @@ final class LibraryStore: ObservableObject {
         }
     }
 
-    private func enrichLink(_ id: String, url: URL) async -> Bool {
+    /// `siteImageOnly`: the user asked for the site's own picture back, so no page picture is taken instead.
+    private func enrichLink(_ id: String, url: URL, siteImageOnly: Bool = false) async -> Bool {
         let provider = LPMetadataProvider()
         provider.timeout = 15
-        guard let meta = try? await provider.startFetchingMetadata(for: url) else { return false }
-        let title = meta.title
-        let dst = thumbsDir.appending(path: id + ".jpg")
+        let meta = try? await provider.startFetchingMetadata(for: url)
+        if meta == nil, siteImageOnly { return false }
+        let title = meta?.title
+        let name = id + ".jpg"
+        let dst = thumbsDir.appending(path: name)
         var aspect: Double?
-        if let imageProvider = meta.imageProvider,
+        if let imageProvider = meta?.imageProvider,
            let data = await Self.loadImageData(imageProvider),
            let source = CGImageSourceCreateWithData(data as CFData, nil) {
             aspect = Self.writeThumb(from: source, to: dst)
+        }
+        // The user may have put a picture of their own on it while this was loading: that one stays.
+        if !siteImageOnly, customCovers.contains(id) { aspect = nil }
+        else if aspect != nil {
+            ThumbCache.shared.forget(name)
+            let shared = noteSiteCover(id, url: url, file: dst)
+            if !siteImageOnly, shared.banner {
+                // The same picture as another page of this site: a banner. Show the page itself.
+                if !Self.isFrontPage(url) { aspect = nil }
+                for other in shared.stale { Task { _ = await shootCover(for: other, automatic: true) } }
+            }
         }
         guard var fresh = item(id) else { return true }
         // Keep a title the user (or their browser bookmark) already gave it.
         let placeholder = fresh.title.isEmpty || fresh.title == url.host || fresh.title == url.absoluteString
         if placeholder, let title, !title.isEmpty { fresh.title = title }
         if let aspect {
-            fresh.thumbName = id + ".jpg"
+            let old = fresh.thumbName
+            fresh.thumbName = name
             fresh.aspect = aspect
+            if let old, old != name { try? FileManager.default.removeItem(at: thumbsDir.appending(path: old)) }
         }
         save(fresh, reload: false)
         scheduleReload()
         if aspect != nil { await analyze(id) }
+        else if !siteImageOnly, !customCovers.contains(id) { _ = await shootCover(for: id, automatic: true) }
+        return meta != nil || item(id)?.thumbName != nil
+    }
+
+    // MARK: Covers
+
+    /// Links whose picture the user chose (their own image, or a page picture they asked for).
+    private var customCovers: Set<Item.ID> = []
+    /// Links whose picture is being made right now.
+    @Published private(set) var coverBusy: Set<Item.ID> = []
+
+    private static func isFrontPage(_ url: URL) -> Bool {
+        url.path.isEmpty || url.path == "/"
+    }
+
+    private func coverTable() {
+        try? db.exec("CREATE TABLE IF NOT EXISTS link_covers(item_id TEXT PRIMARY KEY, host TEXT, hash TEXT, site INTEGER DEFAULT 1)")
+    }
+
+    /// Remembers the picture a site gave for a link. `banner`: another link of the same site was given
+    /// the very same picture. `stale`: the ones still showing it (never the site's front page: there it belongs).
+    private func noteSiteCover(_ id: Item.ID, url: URL, file: URL) -> (banner: Bool, stale: [Item.ID]) {
+        coverTable()
+        guard let host = url.host, let data = try? Data(contentsOf: file) else { return (false, []) }
+        let hash = Self.fingerprint(data)
+        try? db.run("INSERT OR REPLACE INTO link_covers(item_id, host, hash, site) VALUES(?, ?, ?, 1)", [id, host, hash])
+        let rows = (try? db.query(
+            "SELECT c.item_id, c.site, i.url FROM link_covers c JOIN items i ON i.id = c.item_id WHERE c.host = ? AND c.hash = ? AND c.item_id != ?",
+            [host, hash, id]) { ($0.string(0) ?? "", $0.int(1), $0.string(2) ?? "") }) ?? []
+        // Any match means "banner"; only the ones still showing it need a new picture.
+        guard !rows.isEmpty else { return (false, []) }
+        let stale = rows.filter { $0.1 == 1 && !(URL(string: $0.2).map(Self.isFrontPage) ?? true) }.map(\.0)
+        return (true, stale)
+    }
+
+    /// Puts `data` on the item as its picture, under a new file name so no cache shows the old one.
+    @discardableResult
+    private func writeCover(_ data: Data, for id: Item.ID) -> Bool {
+        guard var fresh = item(id), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
+        let name = "\(id)-\(UUID().uuidString.prefix(6)).jpg"
+        guard let aspect = Self.writeThumb(from: source, to: thumbsDir.appending(path: name)) else { return false }
+        if let old = fresh.thumbName {
+            try? FileManager.default.removeItem(at: thumbsDir.appending(path: old))
+            ThumbCache.shared.forget(old)
+        }
+        fresh.thumbName = name
+        fresh.aspect = aspect
+        coverTable()
+        try? db.run("UPDATE link_covers SET site = 0 WHERE item_id = ?", [id])
+        save(fresh, reload: false)
+        scheduleReload()
+        Task { await analyze(id) }
         return true
+    }
+
+    /// The user's own picture for a link (or for a file that has none).
+    @discardableResult
+    func setCover(_ data: Data, for id: Item.ID) -> Bool {
+        guard writeCover(data, for: id) else { return false }
+        customCovers.insert(id)
+        return true
+    }
+
+    /// A picture of the page itself. `automatic`: made because the site's picture was a banner or missing.
+    @discardableResult
+    func shootCover(for id: Item.ID, automatic: Bool = false) async -> Bool {
+        guard !coverBusy.contains(id), let item = item(id), item.kind == .link,
+              let url = item.url.flatMap(URL.init(string:)) else { return false }
+        if automatic, customCovers.contains(id) { return false }
+        coverBusy.insert(id)
+        defer { coverBusy.remove(id) }
+        guard let data = await PageShot.take(url) else { return false }
+        if automatic, customCovers.contains(id) { return false }
+        if !automatic { customCovers.insert(id) }
+        return writeCover(data, for: id)
+    }
+
+    /// Back to the picture the site itself gives.
+    @discardableResult
+    func restoreSiteCover(for id: Item.ID) async -> Bool {
+        guard !coverBusy.contains(id), let item = item(id), let url = item.url.flatMap(URL.init(string:)) else { return false }
+        coverBusy.insert(id)
+        defer { coverBusy.remove(id) }
+        customCovers.insert(id)   // so nothing automatic replaces it again
+        return await enrichLink(id, url: url, siteImageOnly: true)
+    }
+
+    /// Once, for links saved before page pictures existed: where several pages of one site show
+    /// the very same picture, each gets a picture of its own page.
+    private func coverBacklog() async {
+        try? db.exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
+        let done = (try? db.query("SELECT value FROM meta WHERE key = 'covers'") { $0.string(0) ?? "" })?.first
+        guard done != "1" else { return }
+        coverTable()
+        let rows = (try? db.query(
+            "SELECT id, url, thumb FROM items WHERE kind = 'link' AND thumb IS NOT NULL AND url IS NOT NULL AND id NOT IN (SELECT item_id FROM link_covers)"
+        ) { ($0.string(0) ?? "", $0.string(1) ?? "", $0.string(2) ?? "") }) ?? []
+        let dir = thumbsDir
+        let hashed: [(String, String, String)] = await Task.detached(priority: .utility) {
+            rows.compactMap { row in
+                guard let host = URL(string: row.1)?.host, let data = try? Data(contentsOf: dir.appending(path: row.2)) else { return nil }
+                return (row.0, host, Self.fingerprint(data))
+            }
+        }.value
+        try? db.exec("BEGIN")
+        for (id, host, hash) in hashed {
+            try? db.run("INSERT OR IGNORE INTO link_covers(item_id, host, hash, site) VALUES(?, ?, ?, 1)", [id, host, hash])
+        }
+        try? db.exec("COMMIT")
+        try? db.run("INSERT OR REPLACE INTO meta(key, value) VALUES('covers', '1')")
+        let banners = (try? db.query("""
+            SELECT c.item_id, i.url FROM link_covers c JOIN items i ON i.id = c.item_id
+            WHERE c.site = 1 AND (SELECT count(*) FROM link_covers o WHERE o.host = c.host AND o.hash = c.hash) > 1
+            """) { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []
+        for (id, link) in banners where !(URL(string: link).map(Self.isFrontPage) ?? true) {
+            await shootCover(for: id, automatic: true)
+        }
     }
 
     // MARK: OCR & labels

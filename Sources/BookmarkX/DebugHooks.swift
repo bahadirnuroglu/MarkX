@@ -227,6 +227,21 @@ enum DebugHooks {
         }
         // Opens a saved thing in the viewer before the window exists.
         if let id = value(after: "--open-id") { LibraryStore.shared.openRequest = id }
+        // --add-links "a b": save links the way the bar would, to watch their previews come in.
+        if let links = value(after: "--add-links") {
+            for link in links.split(separator: " ") {
+                if let url = URL(string: String(link)) { LibraryStore.shared.add(.url(url), keywords: ["deneme"]) }
+            }
+        }
+        // --shoot <url> <png>: take a page picture and write it, to see what the web view gives.
+        if let link = value(after: "--shoot"), let url = URL(string: link), let out = args.last {
+            Task { @MainActor in
+                let data = await PageShot.take(url)
+                try? data?.write(to: URL(fileURLWithPath: out))
+                print("shot \(data?.count ?? -1)")
+                exit(0)
+            }
+        }
         if let path = value(after: "--snapshot") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                 MainActor.assumeIsolated {

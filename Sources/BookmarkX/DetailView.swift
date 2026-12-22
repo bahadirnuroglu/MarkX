@@ -1,6 +1,7 @@
 import AVKit
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The viewer. Layout follows what people come here to do, in order:
 /// look at the thing, fix how it will be found (keywords), then act on it.
@@ -22,6 +23,7 @@ struct DetailView: View {
     @State private var editingSource = false
     @State private var sourceInvalid = false
     @State private var editingNote = false
+    @State private var coverTarget = false
     @FocusState private var sourceFocused: Bool
     @FocusState private var noteFocused: Bool
     @State private var copiedText = false
@@ -45,6 +47,22 @@ struct DetailView: View {
                     .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
                     // Out to another app: the file itself, or the link.
                     .onDrag { ItemActions.dragProvider(for: item) }
+                    // In: a picture dropped on a link becomes what the link shows.
+                    .onDrop(of: item.kind == .link ? [.fileURL, .image] : [], isTargeted: $coverTarget) { providers in
+                        guard let provider = providers.first else { return false }
+                        Covers.load(provider) { data in if let data { store.setCover(data, for: item.id) } }
+                        return true
+                    }
+                    .overlay {
+                        if coverTarget {
+                            Label("Bırak, önizleme bu olsun", systemImage: "photo.badge.plus")
+                                .font(.system(size: 14, weight: .semibold))
+                                .padding(.horizontal, 18).frame(height: 44)
+                                .glass(in: Capsule())
+                                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                        }
+                    }
+                    .animation(Motion.spring, value: coverTarget)
                 panel.frame(width: 320)
             }
             .padding(.horizontal, 24)
@@ -274,6 +292,8 @@ struct DetailView: View {
 
                     if item.kind != .link {
                         row("Kaynak") { sourceRow }
+                    } else {
+                        row("Önizleme") { coverRow }
                     }
 
                     if item.kind != .note {
@@ -339,6 +359,42 @@ struct DetailView: View {
         }
         .scrollIndicators(.never)
         .glass(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    /// What a link shows. Sites often give every page the same banner; this is where that is put right.
+    @ViewBuilder
+    private var coverRow: some View {
+        if store.coverBusy.contains(item.id) {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Sayfanın görüntüsü alınıyor…").font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .frame(height: 28)
+        } else {
+            Menu {
+                Button("Sayfanın Görüntüsünü Al") { Task { await store.shootCover(for: item.id) } }
+                Button("Görsel Seç…") { Covers.choose { store.setCover($0, for: item.id) } }
+                Button("Panodaki Görseli Kullan") { if let data = Covers.pasted() { store.setCover(data, for: item.id) } }
+                    .disabled(Covers.pasted() == nil)
+                Divider()
+                Button("Sitenin Kendi Görseline Dön") { Task { await store.restoreSiteCover(for: item.id) } }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "photo").font(.system(size: 10, weight: .semibold))
+                    Text("Değiştir").font(.system(size: 12, weight: .medium))
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .contentShape(Capsule())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .frame(height: 28)
+            .help("Sayfanın gerçek görüntüsünü al ya da kendi görselini koy. Görseli önizlemenin üstüne de bırakabilirsin; ⌘V de olur.")
+        }
     }
 
     /// Where it was found. A link opens with a click; the pencil changes it; empty, it asks for one.
@@ -524,6 +580,10 @@ struct DetailView: View {
             case 51 where !typing && event.modifierFlags.contains(.command): // ⌘⌫
                 store.delete(item)
                 return nil
+            case 9 where !typing && item.kind == .link && event.modifierFlags.contains(.command): // ⌘V
+                guard let data = Covers.pasted() else { return event }
+                store.setCover(data, for: item.id)
+                return nil
             case 123 where !typing: onStep(-1); return nil
             case 124 where !typing: onStep(1); return nil
             default: return event
@@ -582,6 +642,40 @@ private struct KeywordChip: View {
 }
 
 /// A small icon-only button for the things at the foot of the panel.
+/// Getting a picture for a link's preview: from a drop, the clipboard or a file.
+enum Covers {
+    static func pasted() -> Data? {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+           let file = urls.first, NSImage(contentsOf: file) != nil {
+            return try? Data(contentsOf: file)
+        }
+        return pb.data(forType: .png) ?? pb.data(forType: .tiff)
+    }
+
+    static func choose(_ done: @escaping (Data) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Önizleme Yap"
+        guard panel.runModal() == .OK, let file = panel.url, let data = try? Data(contentsOf: file) else { return }
+        done(data)
+    }
+
+    static func load(_ provider: NSItemProvider, _ done: @escaping @MainActor (Data?) -> Void) {
+        if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                let data = url.flatMap { try? Data(contentsOf: $0) }
+                Task { @MainActor in done(data) }
+            }
+        } else {
+            _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                Task { @MainActor in done(data) }
+            }
+        }
+    }
+}
+
 /// A web address as a small button: the place's name, and a click opens it.
 private struct LinkChip: View {
     let url: URL
