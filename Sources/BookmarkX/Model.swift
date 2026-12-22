@@ -171,6 +171,45 @@ enum TextFold {
     }
 }
 
+/// Web addresses written inside free text (a note): found so they can be opened with a click.
+enum Links {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    private static func matches(in text: String) -> [(NSRange, URL)] {
+        guard let detector, !text.isEmpty else { return [] }
+        return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+            guard let url = match.url, url.scheme == "http" || url.scheme == "https" else { return nil }
+            return (match.range, url)
+        }
+    }
+
+    static func find(in text: String) -> [URL] {
+        var seen = Set<URL>()
+        return matches(in: text).map(\.1).filter { seen.insert($0).inserted }
+    }
+
+    /// The text with its addresses turned into links.
+    static func attributed(_ text: String) -> AttributedString {
+        var out = AttributedString(text)
+        for (range, url) in matches(in: text) {
+            guard let stringRange = Range(range, in: text),
+                  let lower = AttributedString.Index(stringRange.lowerBound, within: out),
+                  let upper = AttributedString.Index(stringRange.upperBound, within: out) else { continue }
+            out[lower..<upper].link = url
+            out[lower..<upper].underlineStyle = .single
+        }
+        return out
+    }
+
+    /// "dribbble.com/shots/123": enough to recognise the place, without the scheme.
+    static func short(_ url: URL) -> String {
+        var host = url.host ?? url.absoluteString
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        let path = url.path
+        return path.isEmpty || path == "/" ? host : host + path
+    }
+}
+
 /// "3 dk. önce" in Turkish; anything in the last minute is just "şimdi".
 enum RelativeTime {
     private static let formatter: RelativeDateTimeFormatter = {

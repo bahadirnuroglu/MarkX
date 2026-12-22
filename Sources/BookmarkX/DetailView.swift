@@ -17,6 +17,13 @@ struct DetailView: View {
     @State private var keywords: [String] = []
     @State private var newKeyword = ""
     @State private var note = ""
+    /// Where a picture or file came from, as typed. (A link's own address is not edited here.)
+    @State private var source = ""
+    @State private var editingSource = false
+    @State private var sourceInvalid = false
+    @State private var editingNote = false
+    @FocusState private var sourceFocused: Bool
+    @FocusState private var noteFocused: Bool
     @State private var copiedText = false
     @State private var showText = false
     @State private var keywordHint = false
@@ -48,6 +55,7 @@ struct DetailView: View {
             title = item.title
             keywords = item.keywords
             note = item.note
+            source = item.kind == .link ? "" : (item.url ?? "")
             if item.kind == .video, let file = store.fileURL(item) { player = AVPlayer(url: file) }
             NSApp.keyWindow?.makeFirstResponder(nil)
             installKeys()
@@ -264,14 +272,19 @@ struct DetailView: View {
                             .frame(height: 28)
                     }
 
+                    if item.kind != .link {
+                        row("Kaynak") { sourceRow }
+                    }
+
                     if item.kind != .note {
-                        row("Not") {
-                            TextField("Neden kaydettin?", text: $note, axis: .vertical)
-                                .textFieldStyle(.plain)
-                                .font(.system(size: 13))
-                                .lineLimit(1...8)
-                                .frame(minHeight: 28)
-                                .onSubmit(commit)
+                        row("Not") { noteRow }
+                    } else if !Links.find(in: note).isEmpty {
+                        // Addresses written in the note, one click away.
+                        row("Linkler") {
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(Links.find(in: note), id: \.self) { LinkChip(url: $0) }
+                            }
+                            .padding(.top, 1)
                         }
                     }
 
@@ -328,6 +341,80 @@ struct DetailView: View {
         .glass(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
 
+    /// Where it was found. A link opens with a click; the pencil changes it; empty, it asks for one.
+    @ViewBuilder
+    private var sourceRow: some View {
+        if let link = TextFold.detectURL(source), !editingSource {
+            HStack(spacing: 6) {
+                LinkChip(url: link)
+                Spacer(minLength: 0)
+                QuietButton(symbol: "pencil", help: "Kaynak linkini değiştir") {
+                    editingSource = true
+                    DispatchQueue.main.async { sourceFocused = true }
+                }
+            }
+            .frame(height: 28)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Nereden aldın? Link yapıştır", text: $source)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .frame(height: 28)
+                    .focused($sourceFocused)
+                    .onSubmit(commitSource)
+                    .onChange(of: sourceFocused) { _, focused in if !focused { commitSource() } }
+                    .onChange(of: source) { _, _ in sourceInvalid = false }
+                if sourceInvalid {
+                    Text("Bu bir link gibi görünmüyor.")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
+                }
+            }
+        }
+    }
+
+    /// The note. Addresses in it are links you can click; without any it is simply a field.
+    @ViewBuilder
+    private var noteRow: some View {
+        if !editingNote, !noteFocused, !Links.find(in: note).isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+                Text(Links.attributed(note))
+                    .font(.system(size: 13))
+                    .tint(.primary)
+                    .lineLimit(8)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 6)
+                QuietButton(symbol: "pencil", help: "Notu düzenle") {
+                    editingNote = true
+                    DispatchQueue.main.async { noteFocused = true }
+                }
+            }
+        } else {
+            TextField("Neden kaydettin?", text: $note, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(1...8)
+                .frame(minHeight: 28)
+                .focused($noteFocused)
+                .onSubmit { editingNote = false; commit() }
+                .onChange(of: noteFocused) { _, focused in
+                    if !focused { editingNote = false; commit() }
+                }
+        }
+    }
+
+    private func commitSource() {
+        let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty, TextFold.detectURL(text) == nil {
+            sourceInvalid = true
+            return
+        }
+        source = text
+        editingSource = false
+        commit()
+    }
+
     /// Where it came from and when, on one line.
     private var metaLine: String {
         let date = item.createdAt.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "tr_TR")))
@@ -341,9 +428,12 @@ struct DetailView: View {
         let file = store.fileURL(item)
         HStack(spacing: 8) {
             if let link {
-                ActionButton(title: "Aç", symbol: "arrow.up.right", primary: true) { NSWorkspace.shared.open(link) }
-                if let file, item.kind == .image {
-                    ActionButton(title: "Görseli kopyala", symbol: "doc.on.doc") { ItemActions.copy(file: file, asImage: true) }
+                // With a file of its own, the link is where it came from, and the button says so.
+                ActionButton(title: file == nil ? "Aç" : "Kaynağı aç", symbol: "arrow.up.right", primary: true) { NSWorkspace.shared.open(link) }
+                if let file, item.kind != .link {
+                    ActionButton(title: item.kind == .image ? "Görseli kopyala" : "Kopyala", symbol: "doc.on.doc") {
+                        ItemActions.copy(file: file, asImage: item.kind == .image)
+                    }
                 } else {
                     ActionButton(title: "Linki kopyala", symbol: "link") { ItemActions.copy(string: link.absoluteString) }
                 }
@@ -414,6 +504,11 @@ struct DetailView: View {
         let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
         // A note emptied by accident keeps its old text rather than becoming nothing.
         if item.kind != .note || !text.isEmpty { updated.note = text }
+        if item.kind != .link {
+            // An address that doesn't read as one leaves the saved one alone.
+            let typed = source.trimmingCharacters(in: .whitespacesAndNewlines)
+            if typed.isEmpty { updated.url = nil } else if let link = TextFold.detectURL(typed) { updated.url = link.absoluteString }
+        }
         if updated != item { store.update(updated) }
     }
 
@@ -487,6 +582,28 @@ private struct KeywordChip: View {
 }
 
 /// A small icon-only button for the things at the foot of the panel.
+/// A web address as a small button: the place's name, and a click opens it.
+private struct LinkChip: View {
+    let url: URL
+
+    var body: some View {
+        Button { NSWorkspace.shared.open(url) } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
+                Text(Links.short(url)).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .hoverLift()
+        .help(url.absoluteString)
+        .accessibilityLabel("\(Links.short(url)) adresini aç")
+    }
+}
+
 private struct QuietButton: View {
     let symbol: String
     let help: String

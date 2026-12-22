@@ -49,6 +49,26 @@ final class BarModel: ObservableObject {
 
     var adding: Bool { !pending.isEmpty }
 
+    /// One link queued beside pictures or files is taken as where they came from. True when the
+    /// user said otherwise: then the link is saved as a record of its own.
+    @Published var linkIsSeparate = false
+
+    /// The one link waiting beside pictures or files, if that is what is queued.
+    var sourceCandidate: URL? {
+        var links: [URL] = []
+        var carriers = false
+        for entry in pending {
+            switch entry.capture {
+            case .url(let url, _): links.append(url)
+            case .image, .files: carriers = true
+            default: break
+            }
+        }
+        return carriers && links.count == 1 ? links[0] : nil
+    }
+
+    var sourceLink: URL? { linkIsSeparate ? nil : sourceCandidate }
+
     // MARK: Input
 
     /// Moves finished links out of the text and into the queue.
@@ -194,8 +214,11 @@ final class BarModel: ObservableObject {
         var ids: [Item.ID] = []
         var merged = 0
         var failed = 0
+        let source = sourceLink
         for item in pending {
             if case .url(let url, let title) = item.capture {
+                // Kept with the pictures it came with, not as a bookmark beside them.
+                if url == source { continue }
                 if let existing = store.existingLink(url) {
                     store.addLink(url, keywords: keywords)
                     ids.append(existing.id)
@@ -213,7 +236,7 @@ final class BarModel: ObservableObject {
                     store.setFolder(folder.id, contains: true, for: store.lastAddedIDs + store.lastKnownIDs)
                 }
             } else {
-                store.add(item.capture, keywords: keywords)
+                store.add(item.capture, keywords: keywords, source: source)
                 ids += store.lastAddedIDs
                 // The same image or file was already here: its words were added to that one.
                 ids += store.lastKnownIDs
@@ -259,6 +282,7 @@ final class BarModel: ObservableObject {
         text = ""
         hints.removeAll()
         pending.removeAll()
+        linkIsSeparate = false
         warning = nil
     }
 
@@ -357,7 +381,8 @@ struct CommandBarView: View {
     private var queue: some View {
         VStack(spacing: 2) {
             ForEach(model.pending) { item in
-                PendingRow(capture: item.capture, known: isKnown(item.capture)) { model.remove(item.id) }
+                PendingRow(capture: item.capture, known: isKnown(item.capture), sourceRole: sourceRole(item.capture),
+                           onRole: { withAnimation(Motion.spring) { model.linkIsSeparate.toggle() } }) { model.remove(item.id) }
             }
         }
         .padding(6)
@@ -366,8 +391,14 @@ struct CommandBarView: View {
     }
 
     private func isKnown(_ capture: Capture) -> Bool {
-        if case .url(let url, _) = capture { return store.existingLink(url) != nil }
+        if case .url(let url, _) = capture { return url != model.sourceLink && store.existingLink(url) != nil }
         return false
+    }
+
+    /// For the link that waits beside pictures: true = it is their source, false = a record of its own.
+    private func sourceRole(_ capture: Capture) -> Bool? {
+        guard case .url(let url, _) = capture, url == model.sourceCandidate else { return nil }
+        return !model.linkIsSeparate
     }
 
     // MARK: Hint line
@@ -561,6 +592,9 @@ struct CommandBarView: View {
 private struct PendingRow: View {
     let capture: Capture
     let known: Bool
+    /// Only on a link queued beside pictures: whether it is kept as their source.
+    var sourceRole: Bool? = nil
+    var onRole: () -> Void = {}
     let onRemove: () -> Void
 
     var body: some View {
@@ -573,6 +607,21 @@ private struct PendingRow: View {
                 }
             }
             Spacer(minLength: 0)
+            if let sourceRole {
+                Button(action: onRole) {
+                    HStack(spacing: 4) {
+                        Image(systemName: sourceRole ? "link" : "bookmark").font(.system(size: 8, weight: .heavy))
+                        Text(sourceRole ? "kaynak" : "ayrı kayıt").font(.system(size: 10, weight: .semibold))
+                    }
+                    .padding(.horizontal, 8).frame(height: 20)
+                    .background(Capsule().fill(Color.white.opacity(sourceRole ? 0.2 : 0.1)))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.pressable)
+                .hoverLift()
+                .help(sourceRole ? "Görselin kaynağı olarak saklanacak. Ayrı bir kayıt olsun istersen tıkla."
+                      : "Ayrı bir link olarak kaydedilecek. Görselin kaynağı olsun istersen tıkla.")
+            }
             if known {
                 Text("sende var").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 7).frame(height: 18)

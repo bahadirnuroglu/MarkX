@@ -144,6 +144,36 @@ enum DebugHooks {
                 check("1.10 is newer than 1.9", AppSettings.isNewer("1.10", than: "1.9"))
                 check("1.1 is not newer than 1.1", !AppSettings.isNewer("1.1", than: "1.1"))
                 check("1.1 is not newer than 1.2", !AppSettings.isNewer("1.1", than: "1.2"))
+                // a link queued beside a picture is where the picture came from, not a second record
+                func picture(_ shade: CGFloat) -> Data {
+                    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
+                                               hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+                    rep.setColor(NSColor(deviceRed: shade, green: 0.3, blue: 0.7, alpha: 1), atX: 3, y: 3)
+                    return rep.representation(using: .png, properties: [:])!
+                }
+                let bar = BarModel(floating: true)
+                let origin = URL(string: "https://example.org/selftest-origin")!
+                bar.queue(.image(picture(0.1)))
+                bar.queue(.url(origin))
+                bar.text = "kaynakli"
+                let recordsBefore = store.items.count
+                bar.submit()
+                let sourced = store.items.first { $0.keywords == ["kaynakli"] }
+                check("picture + link saves one record", store.items.count == recordsBefore + 1)
+                check("the picture keeps the link as its source", sourced?.kind == .image && sourced?.url == origin.absoluteString)
+                bar.queue(.image(picture(0.9)))
+                bar.queue(.url(URL(string: "https://example.org/selftest-apart")!))
+                bar.linkIsSeparate = true
+                bar.text = "ayrik"
+                bar.submit()
+                let apart = store.items.filter { $0.keywords == ["ayrik"] }
+                check("told apart, link and picture are two records",
+                      apart.count == 2 && apart.contains { $0.kind == .link } && apart.contains { $0.kind == .image && $0.url == nil })
+                store.add(.image(picture(0.9)), keywords: ["ayrik"], source: origin)
+                check("the same picture again takes the source it lacked", store.items.first { $0.kind == .image && $0.keywords == ["ayrik"] }?.url == origin.absoluteString)
+                let found = Links.find(in: "bak: https://dribbble.com/shots/1 ve www.figma.com, bir de a@b.co")
+                check("links in a note are found, mail is not", found.map(\.host) == ["dribbble.com", "www.figma.com"])
+                check("short link text", Links.short(URL(string: "https://www.dribbble.com/shots/1")!) == "dribbble.com/shots/1")
                 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
                 exit(failures == 0 ? 0 : 1)
             }
@@ -195,6 +225,8 @@ enum DebugHooks {
             LibraryStore.shared.add(.text(text), keywords: ["deneme"])
             LibraryStore.shared.openRequest = LibraryStore.shared.lastAddedIDs.first
         }
+        // Opens a saved thing in the viewer before the window exists.
+        if let id = value(after: "--open-id") { LibraryStore.shared.openRequest = id }
         if let path = value(after: "--snapshot") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
                 MainActor.assumeIsolated {

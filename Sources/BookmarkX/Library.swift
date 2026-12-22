@@ -411,7 +411,8 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Writing
 
-    func add(_ capture: Capture, keywords: [String]) {
+    /// `source`: where a picture or file came from (a page address), kept with it.
+    func add(_ capture: Capture, keywords: [String], source: URL? = nil) {
         lastAddedIDs = []
         lastKnownIDs = []
         lastFailed = 0
@@ -428,10 +429,12 @@ final class LibraryStore: ObservableObject {
             let hash = Self.fingerprint(data)
             if let existing = itemWith(fingerprint: hash) {
                 addKeywords(keywords, to: [existing])
+                giveSource(source, to: existing)
                 lastKnownIDs.append(existing)
                 return
             }
             var item = Item.new(.image, keywords: keywords)
+            item.url = source?.absoluteString
             let name = item.id + "." + Self.imageExtension(data)
             guard (try? data.write(to: filesDir.appending(path: name))) != nil else { lastFailed += 1; return }
             item.fileName = name
@@ -455,6 +458,7 @@ final class LibraryStore: ObservableObject {
                 let hash = (try? Data(contentsOf: url, options: .mappedIfSafe)).map(Self.fingerprint)
                 if let hash, let existing = itemWith(fingerprint: hash) {
                     addKeywords(keywords, to: [existing])
+                    giveSource(source, to: existing)
                     lastKnownIDs.append(existing)
                     continue
                 }
@@ -463,6 +467,7 @@ final class LibraryStore: ObservableObject {
                 let name = item.id + ext
                 guard (try? FileManager.default.copyItem(at: url, to: filesDir.appending(path: name))) != nil else { lastFailed += 1; continue }
                 item.fileName = name
+                item.url = source?.absoluteString
                 save(item)
                 if let hash { remember(fingerprint: hash, for: item.id) }
                 lastAddedIDs.append(item.id)
@@ -501,6 +506,13 @@ final class LibraryStore: ObservableObject {
             save(item)
             lastAddedIDs.append(item.id)
         }
+    }
+
+    /// A thing saved again, this time with where it came from: it takes the link if it had none.
+    private func giveSource(_ source: URL?, to id: Item.ID) {
+        guard let source, var item = byID[id], item.url == nil else { return }
+        item.url = source.absoluteString
+        save(item)
     }
 
     /// Adds bookmarks from a browser or an export file, skipping links already in the library.
