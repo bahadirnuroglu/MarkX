@@ -159,14 +159,17 @@ struct SharedPreview: View {
     }
 
     private func importChosen() {
-        do {
-            _ = try store.importPackage(package, only: chosen)
-            if package.isFolder, let folder = store.folders.first(where: { TextFold.fold($0.name) == TextFold.fold(package.name) }) {
-                store.folderFilter = folder.id
+        guard store.busy == nil else { return }
+        Task { @MainActor in
+            do {
+                _ = try await store.importPackage(package, only: chosen)
+                if package.isFolder, let folder = store.folders.first(where: { TextFold.fold($0.name) == TextFold.fold(package.name) }) {
+                    store.folderFilter = folder.id
+                }
+                dismiss()
+            } catch {
+                failure = "İçe aktarılamadı. Dosyayı yeniden açıp dene."
             }
-            dismiss()
-        } catch {
-            failure = "İçe aktarılamadı. Dosyayı yeniden açıp dene."
         }
     }
 }

@@ -68,6 +68,7 @@ struct MainView: View {
                 VStack(spacing: 10) {
                     topBar
                     Spacer(minLength: 0)
+                    busyPill
                     undoToast
                     if !selection.isEmpty { selectionBar }
                     CommandBarView(model: bar)
@@ -75,15 +76,16 @@ struct MainView: View {
                         .padding(.bottom, 26)
                 }
             }
-                // Opening an item: the library falls back, blurs and dims behind the viewer.
-                .blur(radius: selectedIndex == nil ? 0 : 26)
+                // Opening an item: the library falls back behind the viewer. It is frosted by one pane
+                // laid over it (below) rather than by blurring the library itself, which had every card
+                // blurred again at a new strength on each frame of the way in and out.
                 .scaleEffect(selectedIndex == nil ? 1 : 0.94)
                 .allowsHitTesting(selectedIndex == nil)
                 .accessibilityHidden(selectedIndex != nil)
 
             if let index = selectedIndex {
                 // One dim layer for the whole visit, so stepping between items doesn't make it flicker.
-                Color.black.opacity(0.55).transition(.opacity)
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.5)).ignoresSafeArea().transition(.opacity)
                 DetailView(
                     item: store.items[index],
                     position: "\(index + 1) / \(store.items.count)",
@@ -167,8 +169,8 @@ struct MainView: View {
             bar.folderIDs = bar.homeFolders
             selection = []
         }
-        .onChange(of: store.items.map(\.id)) { _, ids in
-            selection.formIntersection(ids)
+        .onChange(of: store.itemsVersion) { _, _ in
+            if !selection.isEmpty { selection.formIntersection(store.items.map(\.id)) }
         }
         .onAppear {
             AppActions.openMain = { openWindow(id: "main") }
@@ -344,6 +346,11 @@ struct MainView: View {
 
     /// "Open this item" / "search for this" from the menu bar, the floating bar or the keyword window.
     private func takeRequests() {
+        if Bench.windowAt == 0 { Bench.windowAt = Date().timeIntervalSince1970 }
+        if store.openRequest == "" {   // the bench closing the viewer
+            store.openRequest = nil
+            selectedID = nil
+        }
         if let id = store.openRequest {
             store.openRequest = nil
             // The item has to be in the list to be shown, so drop any search or filter first.
@@ -534,6 +541,31 @@ struct MainView: View {
 
     // MARK: Undo
 
+    /// A backup being written or read: what, and how far along.
+    @ViewBuilder
+    private var busyPill: some View {
+        if let busy = store.busy {
+            HStack(spacing: 12) {
+                if busy.total > 0 {
+                    ProgressView(value: Double(busy.done), total: Double(max(1, busy.total)))
+                        .progressViewStyle(.linear)
+                        .tint(.white)
+                        .frame(width: 120)
+                    Text("\(busy.title) · %\(Int(Double(busy.done) / Double(max(1, busy.total)) * 100))")
+                        .font(.system(size: 13, weight: .medium))
+                        .monospacedDigit()
+                } else {
+                    ProgressView().controlSize(.small)
+                    Text(busy.title + "…").font(.system(size: 13, weight: .medium))
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 42)
+            .glass(in: Capsule())
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
     @ViewBuilder
     private var undoToast: some View {
         if !store.deletedBatch.isEmpty {
@@ -611,9 +643,12 @@ struct MainView: View {
                 ScrollViewReader { proxy in
                 ScrollView {
                     let fitting = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(geo.size.width / 360)))
-                    MasonryGrid(items: store.items, columns: gridColumns == 0 ? fitting : gridColumns, selection: selection, focus: focusID) { item in
+                    MasonryGrid(items: store.items, version: store.itemsVersion, columns: gridColumns == 0 ? fitting : gridColumns, selection: selection, focus: focusID) { item in
                         tap(item)
                     }
+                    // Opening the viewer, hovering a bar, typing: none of that changes the grid, and
+                    // with this it is not worked out again for them.
+                    .equatable()
                     .padding(.horizontal, 24)
                     .padding(.top, 64)
                     .padding(.bottom, 120)
@@ -890,8 +925,15 @@ private struct EmptyState: View {
 
 // MARK: Grid
 
+extension MasonryGrid: Equatable {
+    nonisolated static func == (a: MasonryGrid, b: MasonryGrid) -> Bool {
+        a.version == b.version && a.columns == b.columns && a.selection == b.selection && a.focus == b.focus
+    }
+}
+
 struct MasonryGrid: View {
     let items: [Item]
+    var version = 0
     let columns: Int
     var selection: Set<Item.ID> = []
     var focus: Item.ID?

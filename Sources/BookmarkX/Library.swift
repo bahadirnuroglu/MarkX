@@ -17,8 +17,8 @@ final class LibraryStore: ObservableObject {
     @Published private(set) var total = 0
     /// Links still waiting for their title and preview image (after an import, mostly).
     @Published private(set) var pendingPreviews = 0
-    @Published var query = "" { didSet { if query != oldValue { reload() } } }
-    @Published var filter: ItemKind? { didSet { if filter != oldValue { reload() } } }
+    @Published var query = "" { didSet { if query != oldValue { refilter() } } }
+    @Published var filter: ItemKind? { didSet { if filter != oldValue { refilter() } } }
     @Published var focusSearch = 0
     @Published var showImport = false
     /// Set from outside the main window (menu-bar panel) to open one item in the viewer.
@@ -35,7 +35,7 @@ final class LibraryStore: ObservableObject {
     /// A shared folder (or backup) opened to look through; shown as a sheet over the library.
     @Published var sharedPreview: SharedPackage?
     /// The folder tab that is open; nil shows everything.
-    @Published var folderFilter: Folder.ID? { didSet { if folderFilter != oldValue { reload() } } }
+    @Published var folderFilter: Folder.ID? { didSet { if folderFilter != oldValue { refilter() } } }
 
     let root: URL
     let filesDir: URL
@@ -90,29 +90,45 @@ final class LibraryStore: ObservableObject {
         item.fileName.map { filesDir.appending(path: $0) }
     }
 
-    func reload() {
-        var params: [Any?] = []
-        var sql: String
-        let match = Self.ftsQuery(query)
-        if let match {
-            sql = "SELECT \(Self.columns) FROM items_fts JOIN items i ON i.id = items_fts.id WHERE items_fts MATCH ?"
-            params.append(match)
-        } else {
-            sql = "SELECT \(Self.columns) FROM items i WHERE 1=1"
-        }
-        if let filter {
-            sql += " AND i.kind = ?"
-            params.append(filter.rawValue)
-        }
-        if let folderFilter {
-            sql += " AND i.id IN (SELECT item_id FROM item_folders WHERE folder_id = ?)"
-            params.append(folderFilter)
-        }
-        sql += match != nil
-            ? " ORDER BY bm25(items_fts, 0.0, 10.0, 5.0, 1.0), i.created DESC"
-            : " ORDER BY i.created DESC"
+    /// Everything, newest first, as last read from the database. Searching and filtering pick from
+    /// this instead of reading ten thousand rows again at every keystroke.
+    /// Long work in progress (a backup being written or read), for the window to show.
+    struct Busy: Equatable {
+        var title: String
+        var done = 0
+        var total = 0
+    }
+    @Published var busy: Busy?
 
-        items = (try? db.query(sql, params, map: Self.item(from:))) ?? []
+    /// Goes up whenever `items` is set, so views can tell "the same list" without comparing ten thousand items.
+    private(set) var itemsVersion = 0
+    private var all: [Item] = []
+    private var byID: [Item.ID: Item] = [:]
+    private var foldCache: [String: String] = [:]
+
+    /// The search text or a filter changed: choose again from what is already in memory.
+    private func refilter() {
+        var chosen: [Item]
+        if let match = Self.ftsQuery(query) {
+            let ids = (try? db.query("""
+                SELECT items_fts.id FROM items_fts JOIN items i ON i.id = items_fts.id WHERE items_fts MATCH ?
+                ORDER BY bm25(items_fts, 0.0, 10.0, 5.0, 1.0), i.created DESC
+                """, [match]) { $0.string(0) ?? "" }) ?? []
+            chosen = ids.compactMap { byID[$0] }
+        } else {
+            chosen = all
+        }
+        if let filter { chosen = chosen.filter { $0.kind == filter } }
+        if let folderFilter { chosen = chosen.filter { $0.folderIDs.contains(folderFilter) } }
+        itemsVersion &+= 1
+        items = chosen
+    }
+
+    /// Something in the library changed: read it again, then choose and count.
+    func reload() {
+        all = (try? db.query("SELECT \(Self.columns) FROM items i ORDER BY i.created DESC", map: Self.item(from:))) ?? []
+        byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        refilter()
 
         var fresh: [ItemKind: Int] = [:]
         let rows = (try? db.query("SELECT kind, count(*) FROM items GROUP BY kind") { ($0.string(0) ?? "", $0.int(1)) }) ?? []
@@ -126,7 +142,8 @@ final class LibraryStore: ObservableObject {
         let lists = (try? db.query("SELECT keywords FROM items WHERE keywords <> ''") { $0.string(0) ?? "" }) ?? []
         for list in lists {
             for word in Keywords.parse(list) {
-                let key = TextFold.fold(word)
+                let key: String
+                if let known = foldCache[word] { key = known } else { key = TextFold.fold(word); foldCache[word] = key }
                 usage[key] = (usage[key]?.word ?? word, (usage[key]?.count ?? 0) + 1)
             }
         }
@@ -490,6 +507,7 @@ final class LibraryStore: ObservableObject {
     func importBookmarks(_ bookmarks: [ImportedBookmark], foldersAsKeywords: Bool) -> (added: Int, skipped: Int) {
         var known = Set((try? db.query("SELECT url FROM items WHERE url IS NOT NULL") { $0.string(0) ?? "" }) ?? [])
         var added = 0, skipped = 0
+        lastImported = []
         try? db.exec("BEGIN")
         for bookmark in bookmarks {
             let key = bookmark.url.absoluteString
@@ -499,6 +517,7 @@ final class LibraryStore: ObservableObject {
             item.url = key
             if let date = bookmark.date { item.createdAt = date }
             save(item, reload: false)
+            lastImported.append(item.id)
             added += 1
         }
         try? db.exec("COMMIT")
@@ -507,10 +526,33 @@ final class LibraryStore: ObservableObject {
         return (added, skipped)
     }
 
+    /// The links the last bookmark import brought in, so it can be taken back as a whole.
+    private(set) var lastImported: [Item.ID] = []
+
+    /// Takes the last bookmark import back. Returns how many links were removed.
+    @discardableResult
+    func undoImport() -> Int {
+        let ids = lastImported
+        lastImported = []
+        guard !ids.isEmpty else { return 0 }
+        try? db.exec("BEGIN")
+        for id in ids {
+            if let thumb = byID[id]?.thumbName { try? FileManager.default.removeItem(at: thumbsDir.appending(path: thumb)) }
+            try? db.run("DELETE FROM items WHERE id = ?", [id])
+            try? db.run("DELETE FROM items_fts WHERE id = ?", [id])
+            try? db.run("DELETE FROM item_folders WHERE item_id = ?", [id])
+        }
+        try? db.exec("COMMIT")
+        reload()
+        return ids.count
+    }
+
     // MARK: Backup
 
     /// Writes the whole library (database, originals, thumbnails) into one file. Returns the item count.
-    func exportLibrary(to url: URL) async throws -> Int {
+    func exportLibrary(to url: URL, quietly: Bool = false) async throws -> Int {
+        if !quietly { busy = Busy(title: "Yedek hazırlanıyor") }
+        defer { if !quietly { busy = nil } }
         try db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
         // Written beside the target and swapped in only when complete: a backup that fails
         // half-way must not take the previous one with it.
@@ -587,13 +629,14 @@ final class LibraryStore: ObservableObject {
     func importLibrary(from url: URL) async throws -> (added: Int, skipped: Int) {
         let package = try await openPackage(url)
         defer { package.discard() }
-        return try importPackage(package, only: nil)
+        return try await importPackage(package, only: nil)
     }
 
     /// Takes the chosen items (or all of them) out of an unpacked package.
-    func importPackage(_ package: SharedPackage, only chosen: Set<Item.ID>?) throws -> (added: Int, skipped: Int) {
-        let fm = FileManager.default
+    func importPackage(_ package: SharedPackage, only chosen: Set<Item.ID>?) async throws -> (added: Int, skipped: Int) {
         let staging = package.staging
+        busy = Busy(title: "İçe aktarılıyor")
+        defer { busy = nil }
         let source = try Database(path: staging.appending(path: "library.sqlite").path)
         let incoming = try source.query("SELECT \(Self.columns),i.analyzed,i.enriched FROM items i ORDER BY i.created") {
             (Self.item(from: $0), $0.int(14), $0.int(15))
@@ -604,8 +647,33 @@ final class LibraryStore: ObservableObject {
         var added = 0, skipped = 0
         var alias: [Item.ID: Item.ID] = [:]
         let wanted = Set(incoming.map(\.0.id))
+
+        // The files first, away from the main thread and a batch at a time, so the window keeps
+        // moving and can say how far along it is. (Thousands of copies in one go froze the app.)
+        var copies: [(URL, URL)] = []
+        for (item, _, _) in incoming where !knownIDs.contains(item.id) && !(item.kind == .link && item.url.map(knownLinks.contains) == true) {
+            if let name = item.fileName { copies.append((staging.appending(path: "files/\(name)"), filesDir.appending(path: name))) }
+            if let name = item.thumbName { copies.append((staging.appending(path: "thumbs/\(name)"), thumbsDir.appending(path: name))) }
+        }
+        busy?.total = copies.count
+        var index = 0
+        while index < copies.count {
+            let batch = Array(copies[index..<min(index + 60, copies.count)])
+            await Task.detached(priority: .userInitiated) {
+                for (from, to) in batch { try? FileManager.default.copyItem(at: from, to: to) }
+            }.value
+            index += batch.count
+            busy?.done = index
+        }
+
         try db.exec("BEGIN")
+        var sinceBreath = 0
         for (item, analyzed, enriched) in incoming {
+            sinceBreath += 1
+            if sinceBreath >= 250 {
+                sinceBreath = 0
+                await Task.yield()
+            }
             if knownIDs.contains(item.id) || (item.kind == .link && item.url.map(knownLinks.contains) == true) {
                 // Already here under another id: remember which, so it still lands in the shared folder.
                 if !knownIDs.contains(item.id), let link = item.url,
@@ -614,12 +682,6 @@ final class LibraryStore: ObservableObject {
                 }
                 skipped += 1
                 continue
-            }
-            if let name = item.fileName {
-                try? fm.copyItem(at: staging.appending(path: "files/\(name)"), to: filesDir.appending(path: name))
-            }
-            if let name = item.thumbName {
-                try? fm.copyItem(at: staging.appending(path: "thumbs/\(name)"), to: thumbsDir.appending(path: name))
             }
             save(item, reload: false)
             try db.run("UPDATE items SET analyzed = ?, enriched = ? WHERE id = ?", [analyzed, enriched, item.id])
@@ -973,7 +1035,7 @@ final class ThumbCache: @unchecked Sendable {
     // (An NSImage from a file is only unpacked when first drawn, on the main thread, in the middle of a scroll.)
     private let ready: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 320 * 1024 * 1024
+        cache.totalCostLimit = 160 * 1024 * 1024
         return cache
     }()
     private let work = DispatchQueue(label: "markx.thumbs", qos: .userInitiated, attributes: .concurrent)

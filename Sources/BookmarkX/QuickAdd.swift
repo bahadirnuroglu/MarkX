@@ -15,8 +15,8 @@ extension Capture {
         }
         if let string = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !string.isEmpty {
             if let url = TextFold.detectURL(string) { return .url(url) }
-            // Copied text becomes a note. Very long text is almost never meant as one.
-            if string.count <= 2000 { return .text(string) }
+            // Copied text becomes a note. Longer than a long article, it is almost never meant as one.
+            if string.count <= Capture.noteLimit { return .text(string) }
         }
         return nil
     }

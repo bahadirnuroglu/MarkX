@@ -77,7 +77,7 @@ final class AppSettings: ObservableObject {
         let file = backupFolder.appending(path: "MarkX otomatik yedek \(stamp).\(Backup.fileExtension)")
         do {
             try fm.createDirectory(at: backupFolder, withIntermediateDirectories: true)
-            _ = try await LibraryStore.shared.exportLibrary(to: file)
+            _ = try await LibraryStore.shared.exportLibrary(to: file, quietly: true)
             lastBackup = Date()
             UserDefaults.standard.set(lastBackup, forKey: "backup.last")
             let old = ((try? fm.contentsOfDirectory(at: backupFolder, includingPropertiesForKeys: nil)) ?? [])

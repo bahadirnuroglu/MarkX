@@ -105,7 +105,7 @@ final class DropCatcher: NSView {
         }
 
         if let text = board.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-            onCapture(TextFold.detectURL(text).map { .url($0) } ?? .text(String(text.prefix(2000))))
+            onCapture(TextFold.detectURL(text).map { .url($0) } ?? .text(String(text.prefix(Capture.noteLimit))))
             return true
         }
         return false

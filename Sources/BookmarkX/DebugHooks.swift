@@ -111,6 +111,32 @@ enum DebugHooks {
                 check("no half-written file is left behind", leftovers.isEmpty)
                 try? FileManager.default.removeItem(at: backup)
 
+                // searching and filtering pick from memory: the answers must match what is stored
+                store.add(.text("selftest zebra notu"), keywords: ["zebra"])
+                store.query = "zebra"
+                check("search finds the note", store.items.count == 1 && store.items.first?.kind == .note)
+                store.filter = .image
+                check("a kind filter on top of a search", store.items.isEmpty)
+                store.filter = nil
+                store.query = ""
+                check("clearing the search brings everything back", store.items.count == store.total)
+                if let folder = store.createFolder("Selftest Klasör"), let note = store.items.first(where: { $0.kind == .note }) {
+                    store.setFolder(folder.id, contains: true, for: [note.id])
+                    store.folderFilter = folder.id
+                    check("a folder shows what is in it", store.items.map(\.id) == [note.id])
+                    store.folderFilter = nil
+                    store.deleteFolder(folder.id)
+                }
+
+                // a bookmark import can be taken back whole
+                let countBefore = store.total
+                let marks = (1...5).map { ImportedBookmark(url: URL(string: "https://selftest.example/\($0)")!, title: "yer imi \($0)", folders: []) }
+                let brought = store.importBookmarks(marks, foldersAsKeywords: false)
+                check("bookmarks come in", brought.added == 5 && store.total == countBefore + 5)
+                check("and can be taken back", store.undoImport() == 5 && store.total == countBefore)
+
+                check("a long article is still a note", Capture.noteLimit >= 20_000)
+
                 check("⌘C is refused as a global shortcut", Shortcuts.isReserved(keyCode: 8, modifiers: 256))
                 check("⌃⌥D is allowed", !Shortcuts.isReserved(keyCode: 2, modifiers: 4096 | 2048))
 

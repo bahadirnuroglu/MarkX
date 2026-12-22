@@ -111,6 +111,12 @@ struct Item: Identifiable, Hashable {
 }
 
 /// Something the user is about to save.
+extension Capture {
+    /// The longest text taken as a note: a long article. (It was 2,000 characters, and longer text
+    /// was cut without a word when dropped, and ignored when copied.)
+    static let noteLimit = 60_000
+}
+
 enum Capture {
     case url(URL, title: String? = nil)
     case image(Data)

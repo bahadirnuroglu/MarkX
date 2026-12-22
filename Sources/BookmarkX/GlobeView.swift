@@ -168,7 +168,7 @@ struct GlobeView: View {
                 // Every card is a picture on a layer that the graphics card moves; nothing is laid out again
                 // while the globe turns. (As SwiftUI views, a few hundred cards were rebuilt on every frame.)
                 GlobeLayers(places: places, cardSize: cardSize, zoom: m.zoom, perspective: m.perspective,
-                            selection: selection, focus: focus, lifted: liftedID)
+                            selection: selection, focus: focus, lifted: liftedID, onOpen: onOpen)
                 // Only the card under the pointer is a live view: it lifts, leans, and has the menu.
                 if let place = places.first(where: { $0.item.id == liftedID }) {
                     GlobeCard(item: place.item, size: cardSize, zoom: m.zoom, selected: selection.contains(place.item.id), focused: focus == place.item.id)
@@ -461,7 +461,7 @@ private final class GlobeCardStore {
     static let shared = GlobeCardStore()
     private let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 360 * 1024 * 1024
+        cache.totalCostLimit = 260 * 1024 * 1024
         return cache
     }()
 
@@ -501,9 +501,12 @@ private struct GlobeLayers: NSViewRepresentable {
     let focus: Item.ID?
     let lifted: Item.ID?
 
+    var onOpen: (Item) -> Void = { _ in }
+
     func makeNSView(context: Context) -> GlobeLayerView { GlobeLayerView() }
 
     func updateNSView(_ view: GlobeLayerView, context: Context) {
+        view.onOpen = onOpen
         view.show(places, cardSize: cardSize, zoom: zoom, perspective: perspective, selection: selection, focus: focus, lifted: lifted)
     }
 }
@@ -532,6 +535,34 @@ final class GlobeLayerView: NSView {
     private var settleTimer: Timer?
     private var aspect = 0.76
     private var last: (places: [GlobeView.Placement], cardSize: CGSize, zoom: Double, perspective: Double, selection: Set<Item.ID>, focus: Item.ID?, lifted: Item.ID?)?
+
+    var onOpen: (Item) -> Void = { _ in }
+
+    /// A card as assistive software sees it: a button with the item's title, where the card is drawn.
+    private final class CardElement: NSAccessibilityElement {
+        var press: () -> Void = {}
+        override func accessibilityPerformPress() -> Bool { press(); return true }
+    }
+
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .group }
+    override func accessibilityLabel() -> String? { "Küre" }
+
+    override func accessibilityChildren() -> [Any]? {
+        guard let last, let window else { return [] }
+        return last.places.filter { $0.opacity > 0.3 }.map { place in
+            let element = CardElement()
+            let size = CGSize(width: last.cardSize.width * place.scale, height: last.cardSize.height * place.scale)
+            let local = CGRect(x: bounds.midX + place.x - size.width / 2, y: bounds.midY + place.y - size.height / 2, width: size.width, height: size.height)
+            element.setAccessibilityRole(.button)
+            element.setAccessibilityLabel(place.item.displayTitle)
+            element.setAccessibilityParent(self)
+            element.setAccessibilityFrame(window.convertToScreen(convert(local, to: nil)))
+            let item = place.item
+            element.press = { [weak self] in self?.onOpen(item) }
+            return element
+        }
+    }
 
     override var isFlipped: Bool { true }
 

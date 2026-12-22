@@ -194,6 +194,7 @@ struct ImportView: View {
     @State private var selected = Set<String>()
     @State private var foldersAsKeywords = true
     @State private var result: String?
+    @State private var undone = false
     @State private var loaded = false
 
     private var chosen: [ImportedBookmark] {
@@ -245,6 +246,13 @@ struct ImportView: View {
             HStack {
                 if let result { Text(result).font(.system(size: 12)).foregroundStyle(.secondary) }
                 Spacer()
+                if result != nil, !store.lastImported.isEmpty, !undone {
+                    Button("Geri Al") {
+                        let count = store.undoImport()
+                        undone = true
+                        result = "\(count) link geri alındı."
+                    }
+                }
                 Button(result == nil ? "Vazgeç" : "Tamam") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 if result == nil {
