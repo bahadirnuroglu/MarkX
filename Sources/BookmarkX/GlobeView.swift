@@ -550,7 +550,8 @@ final class GlobeLayerView: NSView {
 
     override func accessibilityChildren() -> [Any]? {
         guard let last, let window else { return [] }
-        return last.places.filter { $0.opacity > 0.3 }.map { place in
+        // Kept alive here: the system refers back to these objects after this call returns.
+        cardElements = last.places.filter { $0.opacity > 0.3 }.map { place in
             let element = CardElement()
             let size = CGSize(width: last.cardSize.width * place.scale, height: last.cardSize.height * place.scale)
             let local = CGRect(x: bounds.midX + place.x - size.width / 2, y: bounds.midY + place.y - size.height / 2, width: size.width, height: size.height)
@@ -562,7 +563,10 @@ final class GlobeLayerView: NSView {
             element.press = { [weak self] in self?.onOpen(item) }
             return element
         }
+        return cardElements
     }
+
+    private var cardElements: [CardElement] = []
 
     override var isFlipped: Bool { true }
 
