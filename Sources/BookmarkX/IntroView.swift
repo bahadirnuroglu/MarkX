@@ -53,7 +53,6 @@ struct IntroView: View {
 
                 VStack(spacing: 0) {
                     HStack {
-                        Wordmark().frame(height: 13).opacity(0.55)
                         Spacer()
                         Button("Geç", action: onFinish)
                             .buttonStyle(.plain)
