@@ -37,6 +37,8 @@ struct MainView: View {
     @Namespace private var segmentSpace
     @Namespace private var modeSpace
     @Namespace private var kindSpace
+    /// Wide enough for the kind chips to carry their names.
+    @State private var wideWindow = false
     @AppStorage("globeMode") private var globeMode = false
     /// How many cards across the grid is. 0 means it follows the window's width.
     @AppStorage("grid.columns") private var gridColumns = 0
@@ -65,6 +67,19 @@ struct MainView: View {
                     .animation(.easeInOut(duration: 0.22), value: store.filter)
                     .animation(.easeInOut(duration: 0.22), value: store.folderFilter)
                     .animation(.easeInOut(duration: 0.25), value: globeMode)
+                // Cards pass under the bars at the top and bottom: there they sink into the dark,
+                // so the tabs and the bar are read against something calm, not against pictures.
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [Color(white: 0.07).opacity(0.94), Color(white: 0.07).opacity(0.6), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 112)
+                    Spacer(minLength: 0)
+                    LinearGradient(colors: [.clear, Color(white: 0.03).opacity(0.55), Color(white: 0.03).opacity(0.94)],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: 148)
+                }
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
                 VStack(spacing: 10) {
                     topBar
                     Spacer(minLength: 0)
@@ -106,6 +121,11 @@ struct MainView: View {
         .background(
             LinearGradient(colors: [Color(white: 0.13), Color(white: 0.03)], startPoint: .top, endPoint: .bottom)
         )
+        .background(GeometryReader { geo in
+            Color.clear
+                .onAppear { wideWindow = geo.size.width >= 1480 }
+                .onChange(of: geo.size.width) { _, width in wideWindow = width >= 1480 }
+        })
         .overlay {
             if showIntro {
                 ZStack {
@@ -526,7 +546,8 @@ struct MainView: View {
         if kinds.count > 1 || store.filter != nil {
             HStack(spacing: 2) {
                 ForEach(kinds) { kind in
-                    KindChip(kind: kind, count: store.counts[kind] ?? 0, active: store.filter == kind, space: kindSpace) {
+                    KindChip(kind: kind, count: store.counts[kind] ?? 0, active: store.filter == kind,
+                             labelled: wideWindow, space: kindSpace) {
                         store.filter = store.filter == kind ? nil : kind
                     }
                 }
@@ -765,6 +786,8 @@ private struct KindChip: View {
     let kind: ItemKind
     let count: Int
     let active: Bool
+    /// Room for the kind's name beside its count. Without it the chips are icons and numbers only.
+    var labelled = false
     let space: Namespace.ID
     let action: () -> Void
     @State private var hover = false
@@ -773,7 +796,7 @@ private struct KindChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 Image(systemName: kind.barSymbol).font(.system(size: 12, weight: .semibold))
-                if active { Text(kind.label).font(.system(size: 13, weight: .semibold)).fixedSize() }
+                if active || labelled { Text(kind.label).font(.system(size: 13, weight: .semibold)).fixedSize() }
                 Text("\(count)")
                     .font(.system(size: 12, weight: .medium))
                     .monospacedDigit()
@@ -1048,9 +1071,20 @@ struct CardView: View {
                 .background(Color.white.opacity(0.07))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius - 6, style: .continuous))
         } else {
-            Image(systemName: item.kind.symbol)
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.tertiary)
+            // No picture (yet): the site's name stands in for it, so the card is not a blank.
+            VStack(spacing: 8) {
+                Image(systemName: item.kind.symbol)
+                    .font(.system(size: item.host == nil ? 30 : 18, weight: .light))
+                    .foregroundStyle(.tertiary)
+                if let host = item.host {
+                    Text(host)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 12)
+                }
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .aspectRatio(2.2, contentMode: .fit)
                 .background(Color.white.opacity(0.07))
@@ -1067,7 +1101,8 @@ struct CardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.displayTitle)
                     .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(meta)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
@@ -1081,10 +1116,11 @@ struct CardView: View {
     }
 
     private var meta: String {
-        var parts = [RelativeTime.text(item.createdAt)]
+        // Where it is from comes first: on a narrow card that is what is left when the line is cut.
+        var parts: [String] = []
         if let host = item.host { parts.append(host) }
-        if !item.keywords.isEmpty, !item.title.isEmpty { parts.append(Keywords.join(item.keywords)) }
-        if !item.ocrText.isEmpty { parts.append("yazısı okundu") }
+        parts.append(RelativeTime.text(item.createdAt))
+        if !item.keywords.isEmpty, item.displayTitle == item.title { parts.append(Keywords.join(item.keywords)) }
         return parts.joined(separator: " · ")
     }
 }

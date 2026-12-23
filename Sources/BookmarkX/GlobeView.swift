@@ -393,7 +393,12 @@ private struct GlobeCardFace: View {
             }
         } else {
             Color(white: 0.16).overlay(
-                Image(systemName: item.kind.symbol).font(.system(size: 30 * zoom, weight: .light)).foregroundStyle(.tertiary))
+                VStack(spacing: 8 * zoom) {
+                    Image(systemName: item.kind.symbol).font(.system(size: (item.host == nil ? 30 : 18) * zoom, weight: .light)).foregroundStyle(.tertiary)
+                    if let host = item.host {
+                        Text(host).font(.system(size: 17 * zoom, weight: .semibold)).foregroundStyle(.white.opacity(0.6)).lineLimit(1)
+                    }
+                })
         }
     }
 }

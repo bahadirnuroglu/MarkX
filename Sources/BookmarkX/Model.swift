@@ -95,8 +95,24 @@ struct Item: Identifiable, Hashable {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
+    /// A title that is only a file's machine-made name ("IMG_2231", "Screenshot 2026-12-01 at 10.12",
+    /// "preview.1797012203567") says nothing about what the picture is.
+    static func isFileNoise(_ title: String) -> Bool {
+        let text = title.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return false }
+        let lower = text.lowercased()
+        let hasDigit = text.contains(where: \.isNumber)
+        let stock = ["screenshot", "screen shot", "ekran resmi", "ekran görüntüsü", "ekran goruntusu", "img_", "img-", "image",
+                     "dsc", "pxl_", "unnamed", "untitled", "download", "preview", "cleanshot", "capsy", "photo-", "frame"]
+        if stock.contains(where: lower.hasPrefix), hasDigit || !text.contains(" ") { return true }
+        // An id rather than a name: mostly digits.
+        let digits = text.filter(\.isNumber).count
+        return text.count >= 8 && Double(digits) / Double(text.count) > 0.5
+    }
+
     var displayTitle: String {
-        if !title.isEmpty { return title }
+        let fileName = kind != .link && kind != .note && Self.isFileNoise(title)
+        if !title.isEmpty, !fileName || keywords.isEmpty { return title }
         if !keywords.isEmpty { return keywords.joined(separator: ", ") }
         if let host { return host }
         if kind == .note { return String(note.prefix(60)) }

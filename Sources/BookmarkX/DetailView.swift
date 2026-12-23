@@ -239,10 +239,14 @@ struct DetailView: View {
                                         commit()
                                     }
                                 }
-                                TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : "+ ekle", text: $newKeyword)
+                                TextField(keywords.isEmpty ? "Hangi kelimeyle ararsın?" : keywordFocused ? "ekle" : "+", text: $newKeyword)
                                     .textFieldStyle(.plain)
                                     .font(.system(size: 13, weight: .medium))
-                                    .frame(minWidth: keywords.isEmpty ? 170 : 60, maxWidth: 170)
+                                    // Only as wide as what is typed, so it stays on the line with the words
+                                    // instead of dropping under them.
+                                    .frame(width: keywords.isEmpty ? 170 : !keywordFocused && newKeyword.isEmpty ? 22
+                                           : min(170, max(56, CGFloat(newKeyword.count) * 8 + 26)))
+                                    .help("Kelime ekle")
                                     .frame(height: 28)
                                     .focused($keywordFocused)
                                     .onSubmit { addKeyword(); keywordFocused = true }
@@ -305,9 +309,9 @@ struct DetailView: View {
                             .frame(height: 28)
                     }
 
-                    if item.kind != .link {
+                    if item.kind != .link, item.kind != .note {
                         row("Kaynak") { sourceRow }
-                    } else {
+                    } else if item.kind == .link {
                         row("Önizleme") { coverRow }
                     }
 
@@ -492,7 +496,11 @@ struct DetailView: View {
 
     /// What is folded away, by name, so the button says what it opens.
     private var moreLabel: String {
-        [item.colors.isEmpty ? nil : "Renkler", item.ocrText.isEmpty ? nil : "Görseldeki yazı"].compactMap { $0 }.joined(separator: " ve ")
+        switch (item.colors.isEmpty, item.ocrText.isEmpty) {
+        case (false, false): return "Renkler ve görseldeki yazı"
+        case (false, true): return "Renkler"
+        default: return "Görseldeki yazı"
+        }
     }
 
     /// Where it came from and when, on one line.
