@@ -195,6 +195,7 @@ struct ImportView: View {
     @State private var foldersAsKeywords = true
     @State private var result: String?
     @State private var undone = false
+    @State private var importing = false
     @State private var loaded = false
 
     private var chosen: [ImportedBookmark] {
@@ -244,6 +245,10 @@ struct ImportView: View {
                 .font(.system(size: 13))
 
             HStack {
+                if importing, let busy = store.busy {
+                    ProgressView().controlSize(.small)
+                    Text("\(busy.done) / \(busy.total) ekleniyor…").font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit()
+                }
                 if let result { Text(result).font(.system(size: 12)).foregroundStyle(.secondary) }
                 Spacer()
                 if result != nil, !store.lastImported.isEmpty, !undone {
@@ -257,11 +262,16 @@ struct ImportView: View {
                     .keyboardShortcut(.cancelAction)
                 if result == nil {
                     Button("\(chosen.count) yer imini içe aktar") {
-                        let outcome = store.importBookmarks(chosen, foldersAsKeywords: foldersAsKeywords)
-                        result = "\(outcome.added) link eklendi, \(outcome.skipped) tanesi sende zaten vardı. Önizlemeler arka planda geliyor."
+                        importing = true
+                        let picked = chosen, asKeywords = foldersAsKeywords
+                        Task {
+                            let outcome = await store.importBookmarks(picked, foldersAsKeywords: asKeywords)
+                            importing = false
+                            result = "\(outcome.added) link eklendi, \(outcome.skipped) tanesi sende zaten vardı. Önizlemeler arka planda geliyor."
+                        }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(chosen.isEmpty)
+                    .disabled(chosen.isEmpty || importing)
                 }
             }
         }

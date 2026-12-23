@@ -469,6 +469,8 @@ struct CommandBarView: View {
     private var addHint: String {
         let many = model.pending.count > 1
         if model.boardsOnly { return many ? "↵ her biri kendi klasörüne" : "↵ kaydet" }
+        // The link beside a picture is kept with it: said here, where the eye is, not only on the small tag.
+        if model.sourceLink != nil { return "Link, görselin kaynağı olarak saklanır · ↵ kaydet" }
         if !suggestions.isEmpty { return many ? "↵ hepsini kaydet" : "↵ kaydet" }
         return many ? "Kelimeler \(model.pending.count) kaydın hepsine yazılır · ↵ kaydet" : "Kelime yaz · ↵ kaydet"
     }

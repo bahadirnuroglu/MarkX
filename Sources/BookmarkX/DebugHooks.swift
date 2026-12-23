@@ -20,8 +20,10 @@ enum DebugHooks {
         if args.contains("--seed-demo"), LibraryStore.shared.total == 0 { seed() }
         if let path = value(after: "--import-file") {
             let parsed = Importer.parse(file: URL(fileURLWithPath: path))
-            let outcome = LibraryStore.shared.importBookmarks(parsed, foldersAsKeywords: true)
-            print("import: parsed \(parsed.count), added \(outcome.added), skipped \(outcome.skipped)")
+            Task { @MainActor in
+                let outcome = await LibraryStore.shared.importBookmarks(parsed, foldersAsKeywords: true)
+                print("import: parsed \(parsed.count), added \(outcome.added), skipped \(outcome.skipped)")
+            }
         }
         // --settings / --keywords: open that window, so it can be captured.
         if args.contains("--settings") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ShortcutsWindow.show() } }
@@ -131,7 +133,7 @@ enum DebugHooks {
                 // a bookmark import can be taken back whole
                 let countBefore = store.total
                 let marks = (1...5).map { ImportedBookmark(url: URL(string: "https://selftest.example/\($0)")!, title: "yer imi \($0)", folders: []) }
-                let brought = store.importBookmarks(marks, foldersAsKeywords: false)
+                let brought = await store.importBookmarks(marks, foldersAsKeywords: false)
                 check("bookmarks come in", brought.added == 5 && store.total == countBefore + 5)
                 check("and can be taken back", store.undoImport() == 5 && store.total == countBefore)
 

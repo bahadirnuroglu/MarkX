@@ -8,6 +8,14 @@ import UniformTypeIdentifiers
 
 /// The library: one folder holding the database, the saved files and their thumbnails.
 /// Keeping everything under a single root is what lets a sync layer be added later.
+/// Which links are having their picture made right now. Its own object, so a card can show a
+/// spinner without every change to it redrawing everything that watches the library.
+@MainActor
+final class CoverActivity: ObservableObject {
+    static let shared = CoverActivity()
+    @Published var ids: Set<String> = []
+}
+
 @MainActor
 final class LibraryStore: ObservableObject {
     static let shared = LibraryStore()
@@ -516,12 +524,21 @@ final class LibraryStore: ObservableObject {
     }
 
     /// Adds bookmarks from a browser or an export file, skipping links already in the library.
-    func importBookmarks(_ bookmarks: [ImportedBookmark], foldersAsKeywords: Bool) -> (added: Int, skipped: Int) {
+    /// In steps, so thousands of bookmarks don't hold the window still.
+    func importBookmarks(_ bookmarks: [ImportedBookmark], foldersAsKeywords: Bool) async -> (added: Int, skipped: Int) {
         var known = Set((try? db.query("SELECT url FROM items WHERE url IS NOT NULL") { $0.string(0) ?? "" }) ?? [])
         var added = 0, skipped = 0
         lastImported = []
+        busy = Busy(title: "Yer imleri ekleniyor", total: bookmarks.count)
+        defer { busy = nil }
         try? db.exec("BEGIN")
-        for bookmark in bookmarks {
+        for (index, bookmark) in bookmarks.enumerated() {
+            if index > 0, index % 200 == 0 {
+                try? db.exec("COMMIT")
+                busy?.done = index
+                await Task.yield()
+                try? db.exec("BEGIN")
+            }
             let key = bookmark.url.absoluteString
             guard known.insert(key).inserted else { skipped += 1; continue }
             let keywords = Keywords.parse(((foldersAsKeywords ? bookmark.folders : []) + bookmark.tags).joined(separator: ","))
@@ -947,6 +964,9 @@ final class LibraryStore: ObservableObject {
                 // The same picture as another page of this site: a banner. Show the page itself.
                 if !Self.isFrontPage(url) { aspect = nil }
                 for other in shared.stale { Task { _ = await shootCover(for: other, automatic: true) } }
+            } else if !siteImageOnly, !Self.isFrontPage(url), await frontPageShares(url, hash: shared.hash) {
+                // The first link saved from a site: its picture is the one the front page has too.
+                aspect = nil
             }
         }
         guard var fresh = item(id) else { return true }
@@ -957,7 +977,7 @@ final class LibraryStore: ObservableObject {
             let old = fresh.thumbName
             fresh.thumbName = name
             fresh.aspect = aspect
-            if let old, old != name { try? FileManager.default.removeItem(at: thumbsDir.appending(path: old)) }
+            if let old, old != name { stashCover(old, aspect: item(id)?.aspect, of: id) }
         }
         save(fresh, reload: false)
         scheduleReload()
@@ -971,7 +991,64 @@ final class LibraryStore: ObservableObject {
     /// Links whose picture the user chose (their own image, or a page picture they asked for).
     private var customCovers: Set<Item.ID> = []
     /// Links whose picture is being made right now.
-    @Published private(set) var coverBusy: Set<Item.ID> = []
+    /// Kept apart from the store (see CoverActivity): a change here must not redraw the whole window.
+    private var coverBusy: Set<Item.ID> {
+        get { CoverActivity.shared.ids }
+        set { CoverActivity.shared.ids = newValue }
+    }
+    /// The picture a link showed before its last change, kept while its viewer is open so the change can be taken back.
+    private var previousCovers: [Item.ID: (name: String, aspect: Double?)] = [:]
+
+    private func stashCover(_ name: String, aspect: Double?, of id: Item.ID) {
+        forgetPreviousCover(id)
+        previousCovers[id] = (name, aspect)
+        ThumbCache.shared.forget(name)
+    }
+
+    func canUndoCover(_ id: Item.ID) -> Bool { previousCovers[id] != nil }
+
+    /// Puts the picture from before the last change back.
+    func undoCover(for id: Item.ID) {
+        guard let previous = previousCovers.removeValue(forKey: id), var fresh = item(id) else { return }
+        if let current = fresh.thumbName, current != previous.name {
+            try? FileManager.default.removeItem(at: thumbsDir.appending(path: current))
+            ThumbCache.shared.forget(current)
+        }
+        fresh.thumbName = previous.name
+        fresh.aspect = previous.aspect
+        save(fresh, reload: false)
+        scheduleReload()
+        Task { await analyze(id) }
+    }
+
+    /// The viewer closed: the old picture is no longer needed.
+    func forgetPreviousCover(_ id: Item.ID) {
+        guard let previous = previousCovers.removeValue(forKey: id) else { return }
+        if item(id)?.thumbName != previous.name { try? FileManager.default.removeItem(at: thumbsDir.appending(path: previous.name)) }
+    }
+
+    /// Whether the site's front page comes with this very picture: then it is the site's banner, not this page's.
+    /// Asked once per site and remembered.
+    private func frontPageShares(_ url: URL, hash: String) async -> Bool {
+        guard !hash.isEmpty, let host = url.host, let front = URL(string: "\(url.scheme ?? "https")://\(host)/") else { return false }
+        let key = "front:" + host
+        if let known = (try? db.query("SELECT hash FROM link_covers WHERE item_id = ?", [key]) { $0.string(0) ?? "" })?.first {
+            return known == hash
+        }
+        var frontHash = ""
+        let provider = LPMetadataProvider()
+        provider.timeout = 10
+        if let meta = try? await provider.startFetchingMetadata(for: front), let imageProvider = meta.imageProvider,
+           let data = await Self.loadImageData(imageProvider), let source = CGImageSourceCreateWithData(data as CFData, nil) {
+            let scratch = FileManager.default.temporaryDirectory.appending(path: "markx-front-\(UUID().uuidString).jpg")
+            if Self.writeThumb(from: source, to: scratch) != nil, let written = try? Data(contentsOf: scratch) {
+                frontHash = Self.fingerprint(written)
+            }
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        try? db.run("INSERT OR REPLACE INTO link_covers(item_id, host, hash, site) VALUES(?, ?, ?, 0)", [key, host, frontHash])
+        return frontHash == hash
+    }
 
     private static func isFrontPage(_ url: URL) -> Bool {
         url.path.isEmpty || url.path == "/"
@@ -983,18 +1060,18 @@ final class LibraryStore: ObservableObject {
 
     /// Remembers the picture a site gave for a link. `banner`: another link of the same site was given
     /// the very same picture. `stale`: the ones still showing it (never the site's front page: there it belongs).
-    private func noteSiteCover(_ id: Item.ID, url: URL, file: URL) -> (banner: Bool, stale: [Item.ID]) {
+    private func noteSiteCover(_ id: Item.ID, url: URL, file: URL) -> (banner: Bool, stale: [Item.ID], hash: String) {
         coverTable()
-        guard let host = url.host, let data = try? Data(contentsOf: file) else { return (false, []) }
+        guard let host = url.host, let data = try? Data(contentsOf: file) else { return (false, [], "") }
         let hash = Self.fingerprint(data)
         try? db.run("INSERT OR REPLACE INTO link_covers(item_id, host, hash, site) VALUES(?, ?, ?, 1)", [id, host, hash])
         let rows = (try? db.query(
             "SELECT c.item_id, c.site, i.url FROM link_covers c JOIN items i ON i.id = c.item_id WHERE c.host = ? AND c.hash = ? AND c.item_id != ?",
             [host, hash, id]) { ($0.string(0) ?? "", $0.int(1), $0.string(2) ?? "") }) ?? []
         // Any match means "banner"; only the ones still showing it need a new picture.
-        guard !rows.isEmpty else { return (false, []) }
+        guard !rows.isEmpty else { return (false, [], hash) }
         let stale = rows.filter { $0.1 == 1 && !(URL(string: $0.2).map(Self.isFrontPage) ?? true) }.map(\.0)
-        return (true, stale)
+        return (true, stale, hash)
     }
 
     /// Puts `data` on the item as its picture, under a new file name so no cache shows the old one.
@@ -1003,10 +1080,7 @@ final class LibraryStore: ObservableObject {
         guard var fresh = item(id), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return false }
         let name = "\(id)-\(UUID().uuidString.prefix(6)).jpg"
         guard let aspect = Self.writeThumb(from: source, to: thumbsDir.appending(path: name)) else { return false }
-        if let old = fresh.thumbName {
-            try? FileManager.default.removeItem(at: thumbsDir.appending(path: old))
-            ThumbCache.shared.forget(old)
-        }
+        if let old = fresh.thumbName { stashCover(old, aspect: fresh.aspect, of: id) }
         fresh.thumbName = name
         fresh.aspect = aspect
         coverTable()

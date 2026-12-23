@@ -1024,6 +1024,7 @@ struct CardView: View {
                 .strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.85 : hover ? 0.35 : 0.09), lineWidth: selected ? 3 : focused ? 2 : 1)
         )
         .overlay(alignment: .topTrailing) { if selected { SelectedBadge().padding(14) } }
+        .overlay(alignment: .topLeading) { CardCorner(item: item, hover: hover).padding(14) }
         .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
         .onHover { hover = $0 }
         .animation(.easeOut(duration: 0.12), value: hover)
@@ -1085,6 +1086,39 @@ struct CardView: View {
         if !item.keywords.isEmpty, !item.title.isEmpty { parts.append(Keywords.join(item.keywords)) }
         if !item.ocrText.isEmpty { parts.append("yazısı okundu") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// The corner of a card: a spinner while its picture is being made, and under the pointer a
+/// button that goes straight to the link (the page itself, or where a picture came from).
+private struct CardCorner: View {
+    let item: Item
+    let hover: Bool
+    @ObservedObject private var covers = CoverActivity.shared
+
+    var body: some View {
+        if covers.ids.contains(item.id) {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(.black.opacity(0.55)))
+                .help("Sayfanın görüntüsü alınıyor…")
+                .transition(.opacity)
+        } else if hover, let link = item.url.flatMap(URL.init(string:)) {
+            Button { NSWorkspace.shared.open(link) } label: {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(Circle().fill(.black.opacity(0.55)))
+                    .overlay(Circle().strokeBorder(.white.opacity(0.25)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.pressable)
+            .help(item.kind == .link ? "Linki aç: \(Links.short(link))" : "Kaynağı aç: \(Links.short(link))")
+            .accessibilityLabel(item.kind == .link ? "Linki aç" : "Kaynağı aç")
+            .transition(.opacity)
+        }
     }
 }
 

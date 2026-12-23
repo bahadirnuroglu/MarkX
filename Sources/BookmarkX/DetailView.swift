@@ -22,8 +22,11 @@ struct DetailView: View {
     @State private var source = ""
     @State private var editingSource = false
     @State private var sourceInvalid = false
-    @State private var editingNote = false
+    /// Colours and the text read in the picture: looked at now and then, so folded away until asked for.
+    @AppStorage("detail.more") private var showMore = false
+    @ObservedObject private var covers = CoverActivity.shared
     @State private var coverTarget = false
+    @State private var full: (id: Item.ID, image: NSImage)?
     @FocusState private var sourceFocused: Bool
     @FocusState private var noteFocused: Bool
     @State private var copiedText = false
@@ -48,7 +51,7 @@ struct DetailView: View {
                     // Out to another app: the file itself, or the link.
                     .onDrag { ItemActions.dragProvider(for: item) }
                     // In: a picture dropped on a link becomes what the link shows.
-                    .onDrop(of: item.kind == .link ? [.fileURL, .image] : [], isTargeted: $coverTarget) { providers in
+                    .onDrop(of: item.kind == .link ? [.fileURL, .image, .url] : [], isTargeted: $coverTarget) { providers in
                         guard let provider = providers.first else { return false }
                         Covers.load(provider) { data in if let data { store.setCover(data, for: item.id) } }
                         return true
@@ -81,6 +84,7 @@ struct DetailView: View {
         .onDisappear {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             commit()
+            store.forgetPreviousCover(item.id)
         }
     }
 
@@ -143,9 +147,17 @@ struct DetailView: View {
     private var preview: some View {
         switch item.kind {
         case .image:
-            if let file = store.fileURL(item), let image = FullImageCache.image(at: file) {
-                framed(Image(nsImage: image).resizable().scaledToFit())
-            } else { thumbOrIcon }
+            // The small picture is on screen at once; the full one is read off the main thread and
+            // takes its place. (Read here, it held up the frame the viewer opens on.)
+            Group {
+                if let image = full.flatMap({ $0.id == item.id ? $0.image : nil }) ?? store.fileURL(item).flatMap(FullImageCache.cached) {
+                    framed(Image(nsImage: image).resizable().scaledToFit())
+                } else { thumbOrIcon }
+            }
+            .task(id: item.id) {
+                guard let file = store.fileURL(item), let image = await FullImageCache.load(file) else { return }
+                full = (item.id, image)
+            }
         case .video:
             if let file = store.fileURL(item) {
                 // One player for the visit: made in `body` it would start over at every keystroke in the panel.
@@ -153,10 +165,13 @@ struct DetailView: View {
             } else { thumbOrIcon }
         case .note:
             // A note is its text: it can be changed right here.
+            // As tall as its text (within the window), so a two-line note is not a page of empty glass.
             TextEditor(text: $note)
                 .font(.system(size: 18))
                 .lineSpacing(6)
                 .scrollContentBackground(.hidden)
+                .frame(minHeight: 120)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(28)
                 .frame(maxWidth: 700)
                 .glass(in: frameShape)
@@ -308,7 +323,23 @@ struct DetailView: View {
                         }
                     }
 
-                    if !item.colors.isEmpty {
+                    if !item.colors.isEmpty || !item.ocrText.isEmpty {
+                        Button { withAnimation(Motion.spring) { showMore.toggle() } } label: {
+                            HStack(spacing: 5) {
+                                Text(showMore ? "Daha az" : moreLabel).font(.system(size: 12))
+                                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                                    .rotationEffect(.degrees(showMore ? 180 : 0))
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(.tertiary)
+                            .frame(height: 22)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(showMore ? "Renkleri ve okunan yazıyı gizle" : "Renkleri ve görselde okunan yazıyı göster")
+                    }
+
+                    if showMore, !item.colors.isEmpty {
                         row("Renkler") {
                             HStack(spacing: 7) {
                                 ForEach(Keywords.parse(item.colors), id: \.self) { name in
@@ -331,7 +362,7 @@ struct DetailView: View {
                         }
                     }
 
-                    if !item.ocrText.isEmpty {
+                    if showMore, !item.ocrText.isEmpty {
                         row("Yazı") {
                             HStack(alignment: .top, spacing: 8) {
                                 // What was read in the image. Two lines until you ask for all of it.
@@ -364,7 +395,7 @@ struct DetailView: View {
     /// What a link shows. Sites often give every page the same banner; this is where that is put right.
     @ViewBuilder
     private var coverRow: some View {
-        if store.coverBusy.contains(item.id) {
+        if covers.ids.contains(item.id) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text("Sayfanın görüntüsü alınıyor…").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -377,6 +408,9 @@ struct DetailView: View {
                 Button("Panodaki Görseli Kullan") { if let data = Covers.pasted() { store.setCover(data, for: item.id) } }
                     .disabled(Covers.pasted() == nil)
                 Divider()
+                if store.canUndoCover(item.id) {
+                    Button("Bir Öncekine Dön") { store.undoCover(for: item.id) }
+                }
                 Button("Sitenin Kendi Görseline Dön") { Task { await store.restoreSiteCover(for: item.id) } }
             } label: {
                 HStack(spacing: 5) {
@@ -429,34 +463,19 @@ struct DetailView: View {
         }
     }
 
-    /// The note. Addresses in it are links you can click; without any it is simply a field.
+    /// The note is always a field you type in. Addresses written in it show up underneath as buttons.
     @ViewBuilder
     private var noteRow: some View {
-        if !editingNote, !noteFocused, !Links.find(in: note).isEmpty {
-            HStack(alignment: .top, spacing: 6) {
-                Text(Links.attributed(note))
-                    .font(.system(size: 13))
-                    .tint(.primary)
-                    .lineLimit(8)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 6)
-                QuietButton(symbol: "pencil", help: "Notu düzenle") {
-                    editingNote = true
-                    DispatchQueue.main.async { noteFocused = true }
-                }
-            }
-        } else {
+        VStack(alignment: .leading, spacing: 6) {
             TextField("Neden kaydettin?", text: $note, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
                 .lineLimit(1...8)
                 .frame(minHeight: 28)
                 .focused($noteFocused)
-                .onSubmit { editingNote = false; commit() }
-                .onChange(of: noteFocused) { _, focused in
-                    if !focused { editingNote = false; commit() }
-                }
+                .onSubmit(commit)
+                .onChange(of: noteFocused) { _, focused in if !focused { commit() } }
+            ForEach(Links.find(in: note), id: \.self) { LinkChip(url: $0) }
         }
     }
 
@@ -469,6 +488,11 @@ struct DetailView: View {
         source = text
         editingSource = false
         commit()
+    }
+
+    /// What is folded away, by name, so the button says what it opens.
+    private var moreLabel: String {
+        [item.colors.isEmpty ? nil : "Renkler", item.ocrText.isEmpty ? nil : "Görseldeki yazı"].compactMap { $0 }.joined(separator: " ve ")
     }
 
     /// Where it came from and when, on one line.
@@ -668,9 +692,21 @@ enum Covers {
                 let data = url.flatMap { try? Data(contentsOf: $0) }
                 Task { @MainActor in done(data) }
             }
-        } else {
+        } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
             _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
                 Task { @MainActor in done(data) }
+            }
+        } else {
+            // A picture dragged out of a browser often comes as its address only: fetch it.
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                Task {
+                    var data: Data?
+                    if let url, url.scheme?.hasPrefix("http") == true {
+                        data = try? await URLSession.shared.data(from: url).0
+                        if let fetched = data, NSImage(data: fetched) == nil { data = nil }
+                    }
+                    await done(data)
+                }
             }
         }
     }
@@ -838,9 +874,23 @@ enum FullImageCache {
         return cache
     }()
 
-    static func image(at url: URL) -> NSImage? {
-        if let hit = cache.object(forKey: url as NSURL) { return hit }
-        guard let image = NSImage(contentsOf: url) else { return nil }
+    static func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
+
+    /// Decoded away from the main thread, no larger than a big screen needs.
+    static func load(_ url: URL) async -> NSImage? {
+        if let hit = cached(url) { return hit }
+        let decoded = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 3200,
+                kCGImageSourceShouldCacheImmediately: true,
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        }.value
+        guard let decoded else { return nil }
+        let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
         cache.setObject(image, forKey: url as NSURL)
         return image
     }

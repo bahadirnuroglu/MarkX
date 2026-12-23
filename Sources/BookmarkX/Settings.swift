@@ -178,6 +178,7 @@ enum ExtensionHelp {
 /// ⌘, — shortcuts on top, then the things above.
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
+    @State private var canCapture = Screenshot.allowed
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -200,6 +201,15 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.top, -6)
+                row("Ekran görüntüsü izni", canCapture
+                    ? "Verildi. \(Shortcuts.shared.display(.screenshot)) ile ekrandan seçtiğin bölge kaydedilir."
+                    : "Verilmedi. İzin olmadan ekran görüntüsünde yalnızca masaüstü resmi çıkar.") {
+                    if canCapture {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary)
+                    } else {
+                        small("İzin ver…") { Screenshot.ask(); canCapture = Screenshot.allowed }
+                    }
+                }
                 row("Tarayıcı eklentisi", "Sağ tıkla kaydet; bir panonun ya da koleksiyonun tamamını tek seferde al.") {
                     small("Kur…") { ExtensionHelp.install() }
                 }
@@ -215,6 +225,10 @@ struct SettingsView: View {
             .padding(.vertical, 18)
         }
         .frame(width: 460)
+        // Given in System Settings, outside this window: look again on the way back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            canCapture = Screenshot.allowed
+        }
     }
 
     private var backupLine: String {
