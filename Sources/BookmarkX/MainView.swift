@@ -67,16 +67,13 @@ struct MainView: View {
                     .animation(.easeInOut(duration: 0.22), value: store.filter)
                     .animation(.easeInOut(duration: 0.22), value: store.folderFilter)
                     .animation(.easeInOut(duration: 0.25), value: globeMode)
-                // Cards pass under the bars at the top and bottom: there they sink into the dark,
-                // so the tabs and the bar are read against something calm, not against pictures.
+                // Cards pass under the bars at the top and bottom: there they go out of focus, more the
+                // nearer the edge, with a little dark over it, so the tabs and the bar are read against
+                // something calm, not against pictures.
                 VStack(spacing: 0) {
-                    LinearGradient(colors: [Color(white: 0.07).opacity(0.94), Color(white: 0.07).opacity(0.6), .clear],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 112)
+                    EdgeBlur(edge: .top).frame(height: 124)
                     Spacer(minLength: 0)
-                    LinearGradient(colors: [.clear, Color(white: 0.03).opacity(0.55), Color(white: 0.03).opacity(0.94)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .frame(height: 148)
+                    EdgeBlur(edge: .bottom).frame(height: 156)
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -1155,6 +1152,23 @@ private struct CardCorner: View {
             .accessibilityLabel(item.kind == .link ? "Linki aç" : "Kaynağı aç")
             .transition(.opacity)
         }
+    }
+}
+
+/// A strip of frosted glass that is full at the window's edge and thins out to nothing towards the middle.
+private struct EdgeBlur: View {
+    let edge: VerticalEdge
+
+    var body: some View {
+        let outer: UnitPoint = edge == .top ? .top : .bottom
+        let inner: UnitPoint = edge == .top ? .bottom : .top
+        Rectangle()
+            .fill(.ultraThinMaterial)
+            .overlay(LinearGradient(colors: [Color(white: 0.04).opacity(0.62), Color(white: 0.04).opacity(0.25), .clear],
+                                    startPoint: outer, endPoint: inner))
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.42),
+                                         .init(color: .black.opacity(0.55), location: 0.72), .init(color: .clear, location: 1)],
+                                 startPoint: outer, endPoint: inner))
     }
 }
 
