@@ -19,6 +19,8 @@ struct IntroView: View {
     @State private var pictures: [IntroPictures.Picture] = []
     /// Offered on the last screen, on unless turned off: MarkX has to be running for any of this to work.
     @State private var startWithMac = true
+    /// macOS lets MarkX take a screenshot of other apps (asked for on the last screen).
+    @State private var canCapture = Screenshot.allowed
 
     /// Debug: `--intro-step <n>` starts on that screen, `--intro-at <seconds>` holds its loop on one moment.
     private static let debugStep: Int? = value(after: "--intro-step").flatMap { Int($0) }
@@ -38,7 +40,7 @@ struct IntroView: View {
             Page(title: "Gördüğünü kaydet.", line: "Link, görsel, ekran görüntüsü. Bırak ya da yapıştır, bir kelime yaz."),
             Page(title: "Bir kelimeyle bul.", line: "Yazdığın kelimeyle, rengiyle ya da görseldeki yazıyla."),
             Page(title: "Her yerden.", line: "Hangi uygulamada olursan ol, \(shortcuts.display(.bar)) çubuğu açar."),
-            Page(title: "Tarayıcıdan tek tıkla.", line: "Bir sayfada, linkte ya da görselde sağ tık: MarkX'e Kaydet."),
+            // The browser page is left out for now; its scene (`browser`) is still below.
         ]
     }
 
@@ -136,6 +138,24 @@ struct IntroView: View {
                         // On the way out: the two things left to set up, and the one thing to know.
                         VStack(spacing: 10) {
                             HStack(spacing: 18) {
+                                // The one thing macOS has to be asked for: without it the screenshot
+                                // shortcut only sees the desktop picture, not what is on it.
+                                Button {
+                                    Screenshot.ask()
+                                    canCapture = Screenshot.allowed
+                                } label: {
+                                    Label(canCapture ? "Ekran görüntüsü izni tamam" : "Ekran görüntüsü izni ver",
+                                          systemImage: canCapture ? "checkmark.circle.fill" : "camera.viewfinder")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(canCapture ? 0.6 : 0.95))
+                                        .padding(.horizontal, 14).frame(height: 30)
+                                        .background(Capsule().fill(Color.white.opacity(canCapture ? 0.06 : 0.2)))
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.pressable)
+                                .disabled(canCapture)
+                                .help(canCapture ? "MarkX ekran görüntüsü alabilir."
+                                      : "\(shortcuts.display(.screenshot)) ile ekrandan bir parça seçip kaydedebilmen için macOS'un izni gerekiyor. Sistem Ayarları açılır; MarkX'i açık konuma getir.")
                                 Button { ExtensionHelp.install() } label: {
                                     Label("Eklentiyi kur", systemImage: "puzzlepiece.extension")
                                         .font(.system(size: 12, weight: .semibold))
@@ -163,6 +183,10 @@ struct IntroView: View {
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .animation(.spring(response: 0.5, dampingFraction: 0.86), value: step)
+            // The permission is given in System Settings, outside this window: look again on the way back.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                canCapture = Screenshot.allowed
+            }
         }
         .ignoresSafeArea()
         .onAppear {
