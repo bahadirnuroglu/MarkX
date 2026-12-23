@@ -2,9 +2,10 @@ import AVFoundation
 import AppKit
 import SwiftUI
 
-/// The opening: the logo film, up to its cut to the second shot. There it stops on the mark and
-/// the introduction takes the window. (A live wave used to follow from there; it never looked
-/// right and was taken out.) The sound is the app's own (scripts/make-intro-sound.py).
+/// The opening: the logo film, played whole. The wordmark comes up, then its last letter alone,
+/// the mark, and on that the introduction takes the window. (A live wave used to be drawn over the
+/// second half; it never looked right and was taken out.) The sound is the app's own
+/// (scripts/make-intro-sound.py).
 struct LaunchFilm: NSViewRepresentable {
     /// The film is over; the introduction can take the window.
     let onDone: () -> Void
@@ -23,12 +24,10 @@ struct LaunchFilm: NSViewRepresentable {
 final class LaunchFilmView: NSView {
     var onDone: () -> Void = {}
 
-    /// Where the film cuts to its second shot: the opening ends just before it.
-    private static let cut = 1.465
-
     private var player: AVPlayer?
     private let filmLayer = AVPlayerLayer()
     private var observers: [Any] = []
+    private var observers2: [NSObjectProtocol] = []
     private var finished = false
     private var keys: Any?
     private var sound: AVAudioPlayer?
@@ -68,16 +67,13 @@ final class LaunchFilmView: NSView {
         }
         self.player = player
         filmLayer.player = player
-        // Held on the last frame of the first shot, so the cut never shows under the fade to the introduction.
-        let stop = NSValue(time: CMTime(seconds: Self.cut - 0.04, preferredTimescale: 600))
-        observers.append(player.addBoundaryTimeObserver(forTimes: [stop], queue: .main) { [weak self] in
-            MainActor.assumeIsolated {
-                self?.player?.pause()
-                self?.finish()
-            }
+        // The whole film: the wordmark, then its last letter alone, the mark. It ends on the mark at rest.
+        observers2.append(NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification,
+                                                                 object: player.currentItem, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finish() }
         })
         // If the film never gets there (it failed to load), the introduction still comes.
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.cut + 1.5) { [weak self] in self?.finish() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.finish() }
         // Esc skips.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.finished, !(event.window is NSPanel), event.keyCode == 53 else { return event }
@@ -93,9 +89,11 @@ final class LaunchFilmView: NSView {
         finished = true
         observers.forEach { player?.removeTimeObserver($0) }
         observers = []
+        observers2.forEach(NotificationCenter.default.removeObserver)
+        observers2 = []
         if let keys { NSEvent.removeMonitor(keys) }
         keys = nil
-        // The sound was made for a longer opening: it fades out under the introduction.
+        // Skipped early, or the sound runs a little past the picture: it fades out under the introduction.
         if let sound, sound.isPlaying { sound.setVolume(0, fadeDuration: 0.9) }
         onDone()
     }
