@@ -47,8 +47,9 @@ struct IntroView: View {
             let fit = min(1, min(geo.size.width / 980, geo.size.height / 700))
             ZStack {
                 Color.black
-                // The film ends on black; the rings come up out of the same dark, a different sweep on each screen.
-                ArcsBackground(step: step)
+                // The film ends on black; this is the same dark, with the faintest lift in the middle.
+                RadialGradient(colors: [Color(white: 0.105), .black], center: .center,
+                               startRadius: 0, endRadius: max(geo.size.width, geo.size.height) * 0.62)
 
                 VStack(spacing: 0) {
                     HStack {
