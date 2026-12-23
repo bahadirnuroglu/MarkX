@@ -80,7 +80,22 @@ struct BookmarkXApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// "MarkX'e Kaydet" in the right-click menu of Finder and other apps (declared in Info.plist).
+    @objc func saveToMarkX(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
+        // What was clicked comes on its own pasteboard: files, a link, a picture or text. It goes to
+        // the floating bar like anything else, to be given its word.
+        guard let capture = Capture.fromPasteboard(pasteboard) else {
+            error.pointee = "MarkX bunu kaydedemedi." as NSString
+            return
+        }
+        // Not brought forward: the bar is a panel over whatever is in front, and the library
+        // window coming up would take the keyboard from it (and close it).
+        GlobalBar.shared.show(adding: capture)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = self
+        NSUpdateDynamicServices()
         Shortcuts.shared.registerAll()
         // A shortcut that silently does nothing is the worst kind: say so once, with the way to fix it.
         if !AppSettings.testing, !Shortcuts.shared.unavailable.isEmpty {
