@@ -222,6 +222,14 @@ enum DebugHooks {
             }
         }
         if let query = value(after: "--query") { LibraryStore.shared.query = query }
+        // --open-folder <name>: choose that folder's tab a moment after the window is up.
+        if let name = value(after: "--open-folder") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                MainActor.assumeIsolated {
+                    LibraryStore.shared.folderFilter = LibraryStore.shared.folders.first { $0.name == name }?.id
+                }
+            }
+        }
         // Saves a note and asks for it to be opened before the window exists.
         if let text = value(after: "--open-note") {
             LibraryStore.shared.add(.text(text), keywords: ["deneme"])

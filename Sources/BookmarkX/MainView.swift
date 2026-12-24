@@ -482,16 +482,19 @@ struct MainView: View {
     }
 
     private var folderTabs: some View {
+        ScrollViewReader { reader in
         ScrollView(.horizontal) {
             HStack(spacing: 2) {
                 Segment(symbol: "square.grid.2x2", label: "Tümü", help: "Tümü", active: store.folderFilter == nil, space: segmentSpace) {
                     store.folderFilter = nil
                 }
+                .id("tab-all")
                 ForEach(store.folders) { folder in
                     Segment(symbol: "folder", label: folder.name, help: "\(folder.name) · \(folder.count) kayıt",
                             active: store.folderFilter == folder.id, space: segmentSpace) {
                         store.folderFilter = folder.id
                     }
+                    .id(folder.id)
                     .contextMenu {
                         Button("Yeniden Adlandır…") {
                             if let name = FolderPrompt.ask(title: "Klasörü yeniden adlandır", message: "Başka bir klasörün adını veremezsin.", value: folder.name, confirm: "Kaydet") {
@@ -539,7 +542,14 @@ struct MainView: View {
                 .onAppear { tabsWidth = bar.size.width }
                 .onChange(of: bar.size.width) { _, width in tabsWidth = width }
         })
-        .onPreferenceChange(TabsOverflow.self) { row in tabsRow = row }
+        .onPreferenceChange(TabsOverflow.self) { row in if !Self.scrollIsWatched { tabsRow = row } }
+        // Where the row has been scrolled to, straight from the scroll view (the measurement above
+        // does not follow a scroll on every system).
+        .modifier(TabsScrollWatch(row: $tabsRow))
+        // The chosen tab is brought into view if it was off to a side.
+        .onChange(of: store.folderFilter) { _, chosen in
+            withAnimation(.easeInOut(duration: 0.25)) { reader.scrollTo(chosen ?? "tab-all", anchor: .center) }
+        }
         // More tabs than fit: they fade out at that end instead of being cut off by the bar's edge.
         .mask(HStack(spacing: 0) {
             let tabsHiddenLeft = tabsRow.minX < -1, tabsHiddenRight = tabsWidth > 0 && tabsRow.maxX > tabsWidth + 1
@@ -553,6 +563,26 @@ struct MainView: View {
         .animation(.easeOut(duration: 0.18), value: tabsRow.maxX > tabsWidth + 1)
         .barBackground()
         .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.folderFilter)
+        }
+    }
+
+    private static var scrollIsWatched: Bool { if #available(macOS 15, *) { return true } else { return false } }
+
+    /// Reports the tab row's place inside the bar as it is scrolled.
+    private struct TabsScrollWatch: ViewModifier {
+        @Binding var row: CGRect
+
+        func body(content: Content) -> some View {
+            if #available(macOS 15, *) {
+                content.onScrollGeometryChange(for: CGRect.self) { geometry in
+                    CGRect(x: -geometry.contentOffset.x, y: 0, width: geometry.contentSize.width, height: geometry.containerSize.height)
+                } action: { _, now in
+                    row = now
+                }
+            } else {
+                content
+            }
+        }
     }
 
     /// Kinds (link, image, note…): one chip for each kind you actually have. One click filters, the same click again clears.
