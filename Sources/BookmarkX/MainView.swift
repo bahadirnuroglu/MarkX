@@ -72,9 +72,9 @@ struct MainView: View {
                 // nearer the edge, with a little dark over it, so the tabs and the bar are read against
                 // something calm, not against pictures.
                 VStack(spacing: 0) {
-                    EdgeBlur(edge: .top).frame(height: 62)
+                    EdgeBlur(edge: .top).frame(height: 38)
                     Spacer(minLength: 0)
-                    EdgeBlur(edge: .bottom).frame(height: 84)
+                    EdgeBlur(edge: .bottom).frame(height: 50)
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
