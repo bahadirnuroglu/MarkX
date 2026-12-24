@@ -1213,7 +1213,10 @@ private struct EdgeBlur: View {
         let inner: UnitPoint = edge == .top ? .bottom : .top
         Rectangle()
             .fill(.ultraThinMaterial)
-            .overlay(LinearGradient(colors: [Color(white: 0.04).opacity(0.45), .clear], startPoint: outer, endPoint: inner))
+            // Dark enough at the very edge that a card passing under it is gone, not a blurred slab of itself.
+            .overlay(LinearGradient(stops: [.init(color: Color(white: 0.035).opacity(0.96), location: 0),
+                                            .init(color: Color(white: 0.035).opacity(0.7), location: 0.4),
+                                            .init(color: .clear, location: 1)], startPoint: outer, endPoint: inner))
             // Full only at the very edge and thinning from there on: no band with a top to it.
             .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.3),
                                          .init(color: .black.opacity(0.28), location: 0.65), .init(color: .clear, location: 1)],
