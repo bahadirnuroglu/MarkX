@@ -69,9 +69,9 @@ struct MainView: View {
                 // nearer the edge, with a little dark over it, so the tabs and the bar are read against
                 // something calm, not against pictures.
                 VStack(spacing: 0) {
-                    EdgeBlur(edge: .top).frame(height: 78)
+                    EdgeBlur(edge: .top).frame(height: 62)
                     Spacer(minLength: 0)
-                    EdgeBlur(edge: .bottom).frame(height: 104)
+                    EdgeBlur(edge: .bottom).frame(height: 84)
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -1150,10 +1150,10 @@ private struct EdgeBlur: View {
         let inner: UnitPoint = edge == .top ? .bottom : .top
         Rectangle()
             .fill(.ultraThinMaterial)
-            .overlay(LinearGradient(colors: [Color(white: 0.04).opacity(0.62), Color(white: 0.04).opacity(0.25), .clear],
-                                    startPoint: outer, endPoint: inner))
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.42),
-                                         .init(color: .black.opacity(0.55), location: 0.72), .init(color: .clear, location: 1)],
+            .overlay(LinearGradient(colors: [Color(white: 0.04).opacity(0.45), .clear], startPoint: outer, endPoint: inner))
+            // Full only at the very edge and thinning from there on: no band with a top to it.
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.3),
+                                         .init(color: .black.opacity(0.28), location: 0.65), .init(color: .clear, location: 1)],
                                  startPoint: outer, endPoint: inner))
     }
 }
