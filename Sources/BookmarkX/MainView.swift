@@ -527,6 +527,8 @@ struct MainView: View {
                 .accessibilityLabel("Yeni klasör")
             }
             .padding(4)
+            // Pulled sideways with the mouse, like a swipe on the trackpad.
+            .background(DragScroll())
             // Where the row of tabs is inside the bar: how much of it is off to each side.
             .background(GeometryReader { row in
                 Color.clear.preference(key: TabsOverflow.self, value: row.frame(in: .named("tabs")))
