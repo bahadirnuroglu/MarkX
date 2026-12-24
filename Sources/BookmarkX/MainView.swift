@@ -19,6 +19,9 @@ struct MainView: View {
     @StateObject private var bar = BarModel(floating: false)
     @State private var selectedID: Item.ID?
     /// The opening film: once on a new install, and again from the menu.
+    /// Folder tabs run on past the bar's left / right end (then they fade out there).
+    @State private var tabsRow = CGRect.zero
+    @State private var tabsWidth: CGFloat = 0
     @State private var showIntro = !UserDefaults.standard.bool(forKey: IntroView.seenKey)
         || CommandLine.arguments.contains("--intro") || CommandLine.arguments.contains("--intro-at") || CommandLine.arguments.contains("--intro-step")
     /// Which way the viewer last stepped (-1 back, 1 forward, 0 just opened), so the next item comes in from that side.
@@ -470,6 +473,14 @@ struct MainView: View {
     }
 
     /// Tabs are the folders: "Tümü", then yours, then a button to make one.
+    private struct TabsOverflow: PreferenceKey {
+        static let defaultValue = CGRect.zero
+        static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+            let next = nextValue()
+            if next != .zero { value = next }
+        }
+    }
+
     private var folderTabs: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 2) {
@@ -513,11 +524,33 @@ struct MainView: View {
                 .accessibilityLabel("Yeni klasör")
             }
             .padding(4)
+            // Where the row of tabs is inside the bar: how much of it is off to each side.
+            .background(GeometryReader { row in
+                Color.clear.preference(key: TabsOverflow.self, value: row.frame(in: .named("tabs")))
+            })
         }
+        .coordinateSpace(name: "tabs")
         .scrollIndicators(.never)
         .frame(height: 38)
         .frame(maxWidth: 560)
         .fixedSize(horizontal: true, vertical: false)
+        .background(GeometryReader { bar in
+            Color.clear
+                .onAppear { tabsWidth = bar.size.width }
+                .onChange(of: bar.size.width) { _, width in tabsWidth = width }
+        })
+        .onPreferenceChange(TabsOverflow.self) { row in tabsRow = row }
+        // More tabs than fit: they fade out at that end instead of being cut off by the bar's edge.
+        .mask(HStack(spacing: 0) {
+            let tabsHiddenLeft = tabsRow.minX < -1, tabsHiddenRight = tabsWidth > 0 && tabsRow.maxX > tabsWidth + 1
+            LinearGradient(colors: [.black.opacity(tabsHiddenLeft ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 34)
+            Rectangle()
+            LinearGradient(colors: [.black, .black.opacity(tabsHiddenRight ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 34)
+        })
+        .animation(.easeOut(duration: 0.18), value: tabsRow.minX < -1)
+        .animation(.easeOut(duration: 0.18), value: tabsRow.maxX > tabsWidth + 1)
         .barBackground()
         .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.folderFilter)
     }
