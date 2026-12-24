@@ -44,10 +44,13 @@ struct IntroView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let fit = min(1, min(geo.size.width / 980, geo.size.height / 700))
+            // On a whole screen everything is drawn larger, as one piece: laid out for a window-sized
+            // stage, then enlarged to fill the screen it is on.
+            let zoom = max(1, min(1.9, min(geo.size.width / 1240, geo.size.height / 800)))
+            let stage = CGSize(width: geo.size.width / zoom, height: geo.size.height / zoom)
+            let fit = min(1, min(stage.width / 980, stage.height / 700))
             ZStack {
-                Color.black
-                // The film ends on black; soft light comes up out of the same dark, its own on each screen.
+                // On the full-screen stage, over the dimmed desktop: soft light, its own on each screen.
                 GlowBackground(step: step)
 
                 VStack(spacing: 0) {
@@ -158,6 +161,8 @@ struct IntroView: View {
                     }
                     .padding(.bottom, 34)
                 }
+                .frame(width: stage.width, height: stage.height)
+                .scaleEffect(zoom)
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .animation(.spring(response: 0.5, dampingFraction: 0.86), value: step)

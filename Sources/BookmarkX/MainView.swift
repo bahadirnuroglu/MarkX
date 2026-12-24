@@ -19,8 +19,6 @@ struct MainView: View {
     @StateObject private var bar = BarModel(floating: false)
     @State private var selectedID: Item.ID?
     /// The opening film: once on a new install, and again from the menu.
-    /// The launch film (and its wave) has played; the introduction itself is on.
-    @State private var filmDone = LaunchFilm.movie == nil || CommandLine.arguments.contains("--intro-at") || CommandLine.arguments.contains("--intro-step")
     @State private var showIntro = !UserDefaults.standard.bool(forKey: IntroView.seenKey)
         || CommandLine.arguments.contains("--intro") || CommandLine.arguments.contains("--intro-at") || CommandLine.arguments.contains("--intro-step")
     /// Which way the viewer last stepped (-1 back, 1 forward, 0 just opened), so the next item comes in from that side.
@@ -123,32 +121,11 @@ struct MainView: View {
                 .onAppear { wideWindow = geo.size.width >= 1480 }
                 .onChange(of: geo.size.width) { _, width in wideWindow = width >= 1480 }
         })
-        .overlay {
-            if showIntro {
-                ZStack {
-                    // Black under both, so the library never shows through while one fades into the other.
-                    Color.black.ignoresSafeArea()
-                    if filmDone {
-                        // The film ends on black; the introduction's own logo scene is skipped.
-                        IntroView {
-                            UserDefaults.standard.set(true, forKey: IntroView.seenKey)
-                            withAnimation(.easeInOut(duration: 0.7)) { showIntro = false }
-                            bar.focusTick += 1
-                        }
-                        .transition(.opacity)
-                    } else {
-                        LaunchFilm(onDone: { withAnimation(.easeInOut(duration: 0.9)) { filmDone = true } })
-                            .ignoresSafeArea()
-                            .transition(.opacity)
-                    }
-                }
-                .transition(.opacity.combined(with: .scale(scale: 1.06)))
-            }
-        }
+        // The opening and the introduction take the whole screen (see IntroOverlay), not this window.
+        .onAppear { if showIntro { presentIntro() } }
         .onReceive(NotificationCenter.default.publisher(for: IntroView.show)) { _ in
             selectedID = nil
-            filmDone = LaunchFilm.movie == nil
-            withAnimation(.easeInOut(duration: 0.4)) { showIntro = true }
+            presentIntro()
         }
         // Dropped anywhere on the window, things queue up in the bar and wait for keywords.
         .background(WindowDrop(onHover: { bar.dropHover = $0 }) { capture in
@@ -414,6 +391,15 @@ struct MainView: View {
             let share = columns[column].count > 1 ? Double(row) / Double(columns[column].count - 1) : 0
             let target = globeMode ? min(row, columns[next].count - 1) : Int((share * Double(columns[next].count - 1)).rounded())
             focusID = columns[next][target]
+        }
+    }
+
+    private func presentIntro() {
+        IntroOverlay.present {
+            UserDefaults.standard.set(true, forKey: IntroView.seenKey)
+            showIntro = false
+            NSApp.mainWindow?.makeKeyAndOrderFront(nil)
+            bar.focusTick += 1
         }
     }
 

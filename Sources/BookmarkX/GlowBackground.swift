@@ -68,7 +68,6 @@ final class GlowView: NSView, MTKViewDelegate {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
         guard let device = MTLCreateSystemDefaultDevice() else { return }
         let library: MTLLibrary
         do { library = try device.makeLibrary(source: Self.source, options: nil) } catch {
@@ -86,7 +85,9 @@ final class GlowView: NSView, MTKViewDelegate {
         let view = MTKView(frame: bounds, device: device)
         view.colorPixelFormat = .bgra8Unorm
         view.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
-        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 1)
+        // Light only: where there is none the view is clear, and what is behind (the dimmed desktop) shows.
+        view.clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        view.layer?.isOpaque = false
         view.preferredFramesPerSecond = 60
         view.delegate = self
         addSubview(view)
@@ -193,7 +194,9 @@ final class GlowView: NSView, MTKViewDelegate {
 
         // Grain, so the wide gradients don't show steps.
         col += (grain(in.pos.xy + fract(t) * 61.0) - 0.5) * 0.022;
-        return float4(max(col, 0.0), 1.0);
+        col = max(col, 0.0);
+        float alpha = clamp(max(col.r, max(col.g, col.b)) * 1.6, 0.0, 1.0);
+        return float4(min(col, float3(alpha)), alpha);
     }
     """
 }

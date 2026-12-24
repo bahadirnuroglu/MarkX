@@ -35,9 +35,10 @@ final class LaunchFilmView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
+        // The film is light on black. Screened over the stage, its black is simply not there: the
+        // mark glows over the dimmed desktop.
         filmLayer.videoGravity = .resizeAspect
-        filmLayer.backgroundColor = NSColor.black.cgColor
+        filmLayer.compositingFilter = "screenBlendMode"
         layer?.addSublayer(filmLayer)
     }
 
