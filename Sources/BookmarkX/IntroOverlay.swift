@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// The opening and the introduction are not shown inside the library window: they have a stage of
-/// their own, a rounded pane over the middle of the screen that takes eight tenths of it each way.
+/// their own, a rounded pane over the middle of the screen that takes six tenths of it each way.
 /// What is behind shows through out of focus and dim, the film plays on the pane, and the
 /// introduction follows on the same stage. When it is done the stage fades and the library
 /// is there underneath.
@@ -10,14 +10,14 @@ import SwiftUI
 enum IntroOverlay {
     private static var window: NSWindow?
     /// How much of the free screen the stage takes, each way.
-    private static let share = 0.8
+    private static let share = 0.6
 
     static var isUp: Bool { window != nil }
 
     static func present(onFinish: @escaping () -> Void) {
         guard window == nil else { return }
         guard let screen = NSApp.mainWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first else { onFinish(); return }
-        // Eight tenths of the screen each way, in the middle of what the menu bar and the Dock leave free.
+        // Six tenths of the screen each way, in the middle of what the menu bar and the Dock leave free.
         let free = screen.visibleFrame
         let size = NSSize(width: (free.width * Self.share).rounded(), height: (free.height * Self.share).rounded())
         let frame = NSRect(x: (free.midX - size.width / 2).rounded(), y: (free.midY - size.height / 2).rounded(),
