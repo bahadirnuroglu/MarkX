@@ -450,7 +450,8 @@ private struct GlobeCard: View {
             .animation(.spring(response: 0.34, dampingFraction: 0.62), value: hover)
             .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.75), value: lean)
             .contextMenu { ItemActions(item: item) }
-            .onDrag { ItemActions.dragProvider(for: item) }
+            // No drag-out here: on the globe a pull always turns the globe, also when it starts on a card.
+            // (Taking a card to another app is done from the grid or the viewer.)
             .task(id: item.thumbName) {
                 guard let name = item.thumbName else { return }
                 image = await ThumbCache.shared.prepare(named: name, pixels: GlobeCardStore.thumbPixels(size.width * 2))
