@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 
 /// What a new install shows after the launch film: three short screens, one idea each.
@@ -12,6 +13,9 @@ struct IntroView: View {
 
     @ObservedObject private var shortcuts = Shortcuts.shared
     @State private var step = 0
+    /// The sound of the scene on screen. Each scene has its own, made to its clock
+    /// (scripts/make-scene-sounds.py); it plays once when the screen comes up, not on every loop.
+    @State private var sceneSound: AVAudioPlayer?
     @State private var forward = true
     @State private var began = Date()
     @State private var keyMonitor: Any?
@@ -44,11 +48,11 @@ struct IntroView: View {
 
     var body: some View {
         GeometryReader { geo in
-            // On a whole screen everything is drawn larger, as one piece: laid out for a window-sized
-            // stage, then enlarged to fill the screen it is on.
+            // On a large stage everything is larger. The words and buttons are set at the larger size
+            // itself, not drawn small and enlarged: enlarged, they were pictures of text and looked soft.
             let zoom = max(1, min(1.9, min(geo.size.width / 1240, geo.size.height / 800)))
             let stage = CGSize(width: geo.size.width / zoom, height: geo.size.height / zoom)
-            let fit = min(1, min(stage.width / 980, stage.height / 700))
+            let fit = zoom * min(1, min(stage.width / 980, stage.height / 700))
             ZStack {
                 // On the full-screen stage, over the dimmed desktop: soft light, its own on each screen.
                 GlowBackground(step: step)
@@ -58,15 +62,15 @@ struct IntroView: View {
                         Spacer()
                         Button("Geç", action: onFinish)
                             .buttonStyle(.plain)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 13 * zoom, weight: .medium))
                             .foregroundStyle(.white.opacity(0.5))
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
+                            .padding(.horizontal, 12 * zoom)
+                            .frame(height: 30 * zoom)
                             .contentShape(Rectangle())
                             .help("Tanıtımı geç (esc)")
                     }
-                    .padding(.horizontal, 30)
-                    .padding(.top, 34)
+                    .padding(.horizontal, 30 * zoom)
+                    .padding(.top, 34 * zoom)
 
                     Spacer(minLength: 16)
 
@@ -110,12 +114,12 @@ struct IntroView: View {
 
                     Spacer(minLength: 16)
 
-                    VStack(spacing: 22) {
-                        HStack(spacing: 7) {
+                    VStack(spacing: 22 * zoom) {
+                        HStack(spacing: 7 * zoom) {
                             ForEach(pages.indices, id: \.self) { index in
                                 Capsule()
                                     .fill(Color.white.opacity(index == step ? 0.95 : 0.25))
-                                    .frame(width: index == step ? 22 : 6, height: 6)
+                                    .frame(width: (index == step ? 22 : 6) * zoom, height: 6 * zoom)
                                     .contentShape(Rectangle().inset(by: -8))
                                     .onTapGesture { go(to: index) }
                             }
@@ -123,46 +127,35 @@ struct IntroView: View {
                         Button(action: next) {
                             HStack(spacing: 8) {
                                 Text(step == pages.count - 1 ? "Başla" : "Devam")
-                                    .font(.system(size: 15, weight: .semibold))
-                                Text("↵").font(.system(size: 13, weight: .semibold)).opacity(0.4)
+                                    .font(.system(size: 15 * zoom, weight: .semibold))
+                                Text("↵").font(.system(size: 13 * zoom, weight: .semibold)).opacity(0.4)
                             }
                             .foregroundStyle(.black)
-                            .padding(.horizontal, 30)
-                            .frame(height: 46)
+                            .padding(.horizontal, 30 * zoom)
+                            .frame(height: 46 * zoom)
                             .background(Capsule().fill(Color.white))
                             .contentShape(Capsule())
                         }
                         .buttonStyle(.pressable)
                         .hoverLift(scale: 1.03)
-                        // On the way out: the two things left to set up, and the one thing to know.
-                        VStack(spacing: 10) {
-                            HStack(spacing: 18) {
-                                Button { ExtensionHelp.install() } label: {
-                                    Label("Eklentiyi kur", systemImage: "puzzlepiece.extension")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.85))
-                                        .padding(.horizontal, 14).frame(height: 30)
-                                        .background(Capsule().fill(Color.white.opacity(0.12)))
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(.pressable)
-                                Toggle(isOn: $startWithMac) {
-                                    Text("Mac açılınca başlat").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-                                }
-                                .toggleStyle(.checkbox)
-                                .help("Kısayollar ve eklenti yalnızca MarkX açıkken çalışır.")
+                        // On the way out: the one thing left to set up, and the one thing to know.
+                        // (The browser extension is installed from Settings; it is not offered here.)
+                        VStack(spacing: 10 * zoom) {
+                            Toggle(isOn: $startWithMac) {
+                                Text("Mac açılınca başlat").font(.system(size: 12 * zoom, weight: .medium)).foregroundStyle(.white.opacity(0.7))
                             }
+                            .toggleStyle(.checkbox)
+                            .controlSize(zoom > 1.25 ? .large : .regular)
+                            .help("Kısayollar ve eklenti yalnızca MarkX açıkken çalışır.")
                             Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
-                                .font(.system(size: 12))
+                                .font(.system(size: 12 * zoom))
                                 .foregroundStyle(.white.opacity(0.4))
                         }
                         .opacity(step == pages.count - 1 ? 1 : 0)
                         .allowsHitTesting(step == pages.count - 1)
                     }
-                    .padding(.bottom, 34)
+                    .padding(.bottom, 34 * zoom)
                 }
-                .frame(width: stage.width, height: stage.height)
-                .scaleEffect(zoom)
                 .frame(width: geo.size.width, height: geo.size.height)
             }
             .animation(.spring(response: 0.5, dampingFraction: 0.86), value: step)
@@ -172,6 +165,7 @@ struct IntroView: View {
             pictures = IntroPictures.load()
             step = min(pages.count - 1, max(0, Self.debugStep ?? 0))
             began = Date()
+            playSound()
             keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 // Return and → go on, ← goes back, Esc skips. Nothing else reaches the library behind.
                 // (The floating bar is its own panel and keeps working, so the shortcut can be tried.)
@@ -189,7 +183,28 @@ struct IntroView: View {
         .onDisappear {
             if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
             keyMonitor = nil
+            quiet()
         }
+    }
+
+    /// Starts the sound of the scene now on screen, in step with its animation.
+    private func playSound() {
+        quiet()
+        // Debug: `--mute` plays without sound.
+        guard !CommandLine.arguments.contains("--mute"),
+              let track = Bundle.main.url(forResource: "scene\(step + 1)", withExtension: "m4a"),
+              let player = try? AVAudioPlayer(contentsOf: track) else { return }
+        player.volume = 0.5
+        player.play()
+        sceneSound = player
+    }
+
+    /// The sound in the air fades out quickly instead of being cut.
+    private func quiet() {
+        guard let old = sceneSound else { return }
+        sceneSound = nil
+        old.setVolume(0, fadeDuration: 0.25)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { old.stop() }
     }
 
     private func next() {
@@ -206,6 +221,7 @@ struct IntroView: View {
         forward = index > step
         began = Date()
         step = index
+        playSound()
     }
 
     // MARK: Timing
