@@ -155,6 +155,21 @@ struct Pin {
     var title: String?
     /// What was written with it.
     var note = ""
+
+    init(image: URL?, page: URL?, title: String?, note: String = "") {
+        (self.image, self.page, self.title, self.note) = (image, page, title, note)
+    }
+
+    /// From a page script (the extension, the X window). Without a picture it has to be a post:
+    /// an address and what was written there.
+    init?(entry: [String: Any]) {
+        func web(_ key: String) -> URL? {
+            (entry[key] as? String).flatMap(URL.init(string:)).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
+        }
+        let note = (entry["note"] as? String).map { String($0.prefix(Capture.noteLimit)) } ?? ""
+        guard web("image") != nil || (web("url") != nil && !note.isEmpty) else { return nil }
+        self.init(image: web("image"), page: web("url"), title: (entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }, note: note)
+    }
 }
 
 enum Keywords {

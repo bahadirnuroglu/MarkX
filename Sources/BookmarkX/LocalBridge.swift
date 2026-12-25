@@ -37,7 +37,7 @@ final class LocalBridge {
             if let data { buffer.append(data) }
             if let request = Request(buffer) {
                 self.respond(connection, to: request)
-            } else if finished || error != nil || buffer.count > 32_000_000 {
+            } else if finished || error != nil || buffer.count > 8_000_000 {
                 connection.cancel()
             } else {
                 self.receive(connection, buffer: buffer)
@@ -64,16 +64,7 @@ final class LocalBridge {
             let capture: Capture
             if let raw = json["items"] as? [[String: Any]] {
                 // "Save all images on this page": one entry in the bar for the whole lot.
-                let pins = raw.compactMap { entry -> Pin? in
-                    func web(_ key: String) -> URL? {
-                        (entry[key] as? String).flatMap(URL.init(string:)).flatMap { $0.scheme?.hasPrefix("http") == true ? $0 : nil }
-                    }
-                    let image = web("image"), link = web("url")
-                    let note = (entry["note"] as? String).map { String($0.prefix(Capture.noteLimit)) } ?? ""
-                    // Without a picture it has to be a post: an address and what was written there.
-                    guard image != nil || (link != nil && !note.isEmpty) else { return nil }
-                    return Pin(image: image, page: link, title: (entry["title"] as? String).flatMap { $0.isEmpty ? nil : $0 }, note: note)
-                }
+                let pins = raw.compactMap(Pin.init(entry:))
                 guard !pins.isEmpty else { return send(connection, 400, #"{"error":"no images"}"#) }
                 // The title is the board or collection's name: the bar offers it as the folder.
                 capture = .collection(pins, source: title ?? "")

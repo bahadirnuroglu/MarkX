@@ -1,0 +1,236 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Bringing in X bookmarks. X has no export for them, so its bookmarks page is opened in a window of
+/// our own: the user signs in there (on X's own page; MarkX never sees the password), presses one
+/// button, and the list is read to its end and handed to the bar like any other board.
+@MainActor
+final class XBookmarks: NSObject, ObservableObject {
+    static let shared = XBookmarks()
+
+    enum Stage: Equatable { case browsing, collecting(Int, waiting: Bool), empty }
+    @Published private(set) var stage = Stage.browsing
+    /// The page showing is the bookmarks (or one of their folders).
+    @Published private(set) var onBookmarks = false
+    /// X can take half a minute to draw anything; until then the window says so.
+    @Published private(set) var blank = true
+    @Published private(set) var slow = false
+    /// Whether there is a session in this window. (Only that the cookie is there; it is not read.)
+    @Published private(set) var signedIn = false
+
+    private(set) var web: WKWebView?
+    private var window: NSWindow?
+    private var popup: NSWindow?
+    private var watching: NSKeyValueObservation?
+    private var pulse: Task<Void, Never>?
+
+    private static let home = URL(string: "https://x.com/i/bookmarks")!
+    /// X's cookies are kept apart from everything else, so signing out here clears exactly them.
+    private static let data = WKWebsiteDataStore(forIdentifier: UUID(uuidString: "6D61726B-7800-4000-8000-78626F6F6B73")!)
+
+    /// `page`: debug, a stand-in for X's page.
+    func show(page: String? = nil) {
+        if window == nil { open(page: page) }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func open(page: String?) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = page == nil ? Self.data : .nonPersistent()
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        // Our script lives in its own world: the page can neither see it nor call its handler.
+        configuration.userContentController.add(self, contentWorld: .defaultClient, name: "markx")
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        web.uiDelegate = self
+        self.web = web
+        stage = .browsing
+        // X moves between its pages without loading them, so the address is watched, not the loads.
+        watching = web.observe(\.url, options: [.initial, .new]) { [weak self] web, _ in
+            MainActor.assumeIsolated { self?.moved(to: web.url) }
+        }
+        if let page { web.loadHTMLString(page, baseURL: Self.home.appending(path: "123")) } else { web.load(URLRequest(url: Self.home)) }
+
+        look(standIn: page != nil)
+
+        let fresh = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 860),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+        fresh.title = "X yer işaretleri"
+        fresh.isReleasedWhenClosed = false
+        fresh.contentView = NSHostingView(rootView: XBookmarksView(model: self).preferredColorScheme(.dark))
+        fresh.appearance = NSAppearance(named: .darkAqua)
+        fresh.delegate = self
+        fresh.center()
+        window = fresh
+    }
+
+    /// Once a second while the window is open: is there anything on the page, is someone signed in.
+    private func look(standIn: Bool) {
+        blank = true
+        slow = false
+        pulse?.cancel()
+        pulse = Task { [weak self] in
+            var empty = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, let web = self.web, !Task.isCancelled else { return }
+                let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
+                let session = standIn || cookies.contains { $0.name == "auth_token" && $0.domain.hasSuffix("x.com") }
+                if session != self.signedIn { self.signedIn = session }
+                let drawn = try? await web.evaluateJavaScript("(document.body?.innerText || '').trim().length > 0") as? Bool
+                let nothing = drawn != true
+                empty = nothing ? empty + 1 : 0
+                if nothing != self.blank { self.blank = nothing }
+                if (empty > 40) != self.slow { self.slow = empty > 40 }
+            }
+        }
+    }
+
+    func reload() { web?.load(URLRequest(url: Self.home)) }
+
+    var ready: Bool { onBookmarks && signedIn && !blank }
+
+    private func moved(to url: URL?) {
+        guard let url else { return }
+        let onX = ["x.com", "www.x.com", "twitter.com"].contains(url.host ?? "")
+        onBookmarks = onX && url.path.hasPrefix("/i/bookmarks")
+        // Signing in ends on the home timeline; this window is for the bookmarks.
+        if onX, url.path == "/home" { web?.load(URLRequest(url: Self.home)) }
+    }
+
+    func collect() {
+        guard ready, let web, let file = Bundle.main.url(forResource: "x-bookmarks", withExtension: "js"),
+              let script = try? String(contentsOf: file, encoding: .utf8) else { return }
+        stage = .collecting(0, waiting: false)
+        web.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+            if case .failure(let error) = result {
+                NSLog("MarkX X bookmarks: %@", "\(error)")
+                self?.stage = .empty
+            }
+        }
+    }
+
+    /// Enough: what has been read so far is handed over.
+    func stop() {
+        web?.evaluateJavaScript("if (window.__markxCollecting) window.__markxCollecting.stop = true", in: nil, in: .defaultClient, completionHandler: nil)
+    }
+
+    func signOut() {
+        Self.data.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { [weak self] in
+            self?.web?.load(URLRequest(url: Self.home))
+        }
+    }
+
+    private func finished(_ body: [String: Any]) {
+        let pins = (body["items"] as? [[String: Any]] ?? []).compactMap(Pin.init(entry:))
+        guard !pins.isEmpty else { stage = .empty; return }
+        let title = (body["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "X yer işaretleri"
+        window?.close()
+        GlobalBar.shared.show(adding: .collection(pins, source: title))
+    }
+}
+
+extension XBookmarks: WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any] else { return }
+        if body["done"] != nil { return finished(body) }
+        guard case .collecting = stage else { return }
+        stage = .collecting(body["count"] as? Int ?? 0, waiting: body["hidden"] as? Bool ?? false)
+    }
+
+    /// Signing in with Google or Apple happens in a window the page opens.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        let child = WKWebView(frame: NSRect(x: 0, y: 0, width: 520, height: 640), configuration: configuration)
+        child.customUserAgent = webView.customUserAgent
+        child.uiDelegate = self
+        let fresh = NSWindow(contentRect: child.frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        fresh.title = "Giriş yap"
+        fresh.isReleasedWhenClosed = false
+        fresh.contentView = child
+        fresh.center()
+        fresh.makeKeyAndOrderFront(nil)
+        popup?.close()
+        popup = fresh
+        return child
+    }
+
+    func webViewDidClose(_ webView: WKWebView) {
+        popup?.close()
+        popup = nil
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        popup?.close()
+        popup = nil
+        watching = nil
+        pulse?.cancel()
+        pulse = nil
+        web?.stopLoading()
+        web?.configuration.userContentController.removeAllScriptMessageHandlers()
+        web = nil
+        window = nil
+        onBookmarks = false
+    }
+}
+
+private struct XBookmarksView: View {
+    @ObservedObject var model: XBookmarks
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let web = model.web { WebPane(web: web) }
+            Divider()
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                    Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                if case .collecting = model.stage {
+                    ProgressView().controlSize(.small)
+                    Button("Durdur ve al") { model.stop() }
+                } else {
+                    if model.blank { ProgressView().controlSize(.small) }
+                    if model.slow { Button("Yenile") { model.reload() } }
+                    if model.signedIn {
+                        Button("X'ten Çık") { model.signOut() }
+                            .help("Bu penceredeki X oturumunu kapatır. Tarayıcındaki oturuma dokunmaz.")
+                    }
+                    Button("Yer İşaretlerini Al") { model.collect() }
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!model.ready)
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+        }
+        .frame(minWidth: 620, minHeight: 560)
+    }
+
+    private var headline: String {
+        switch model.stage {
+        case .collecting(let count, _): "\(count) gönderi okundu"
+        case .empty: "Burada yer işareti bulunamadı"
+        case .browsing: model.blank ? "X yükleniyor…" : model.ready ? "Hazır" : model.signedIn ? "Yer işaretlerini aç" : "X hesabınla giriş yap"
+        }
+    }
+
+    private var detail: String {
+        switch model.stage {
+        case .collecting(_, let waiting): waiting ? "Devam etmesi için bu pencere görünür olmalı." : "Liste sonuna kadar okunuyor. Pencere açık kalsın."
+        case .empty: "Sayfa yüklendiyse yeniden dene."
+        case .browsing where model.blank: model.slow ? "Beklenenden uzun sürdü; bağlantını kontrol edip yenileyebilirsin." : "İlk açılış yarım dakikayı bulabilir."
+        case .browsing: model.ready ? "Yalnızca bir klasörü almak istersen önce onu aç."
+            : "Giriş X'in kendi sayfasında yapılır; MarkX şifreni görmez. Oturum yalnızca bu Mac'te kalır."
+        }
+    }
+}
+
+private struct WebPane: NSViewRepresentable {
+    let web: WKWebView
+    func makeNSView(context: Context) -> WKWebView { web }
+    func updateNSView(_ view: WKWebView, context: Context) {}
+}

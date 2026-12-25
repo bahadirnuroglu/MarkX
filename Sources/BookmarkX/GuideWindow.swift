@@ -101,7 +101,7 @@ struct GuideView: View {
             GuideSection(symbol: "globe", title: "Tarayıcıdan ve başka yerlerden", lines: [
                 "Tarayıcı eklentisi (Ayarlar'dan kurulur): bir sayfada, linkte ya da görselde sağ tık › MarkX'e Kaydet.",
                 "Eklentide ⌥⇧B açık sayfayı, ⌥⇧A sayfadaki bütün görselleri kaydeder (bir Pinterest panosu, bir Cosmos koleksiyonu).",
-                "X yer işaretleri: x.com/i/bookmarks sayfasını aç, tarayıcıdaki MarkX ikonuna bas. Liste sonuna kadar okunur.",
+                "Dosya › X Yer İşaretlerini Al: X'e bir kez giriş yap, “Yer İşaretlerini Al”a bas. Yeniden yaptığında yalnızca yeniler eklenir.",
                 "Pinterest pano linkini çubuğa yapıştırırsan pinleri kendi klasörüyle gelir.",
                 "⌘⇧I tarayıcı yer imlerini içe aktarır; içe aktarma “Geri Al” ile toptan geri alınabilir.",
             ]),

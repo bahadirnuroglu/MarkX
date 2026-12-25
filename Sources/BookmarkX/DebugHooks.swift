@@ -49,6 +49,13 @@ enum DebugHooks {
             }
         }
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
+        // --x-page <html>: the X window on a stand-in page, collecting by itself.
+        if let path = value(after: "--x-page"), let html = try? String(contentsOfFile: path, encoding: .utf8) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                XBookmarks.shared.show(page: html)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { XBookmarks.shared.collect() }
+            }
+        }
         if args.contains("--import-sheet") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { LibraryStore.shared.showImport = true } }
         if args.contains("--keywords") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { KeywordsWindow.show() } }
         // --selftest: exercise the library's rules that have no screen of their own, print the results, quit.
