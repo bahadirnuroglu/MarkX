@@ -35,6 +35,19 @@ enum DebugHooks {
         if args.contains("--self-update") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Task { @MainActor in await AppSettings.shared.installUpdate() } }
         }
+        // --guide-shot <png>: draw the whole guide to a picture and quit.
+        if let out = value(after: "--guide-shot") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                MainActor.assumeIsolated {
+                    let renderer = ImageRenderer(content: GuideView().page.frame(width: 620).background(Color(white: 0.09)).preferredColorScheme(.dark).environment(\.colorScheme, .dark))
+                    renderer.scale = 2
+                    if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+                    }
+                    exit(0)
+                }
+            }
+        }
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
         if args.contains("--keywords") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { KeywordsWindow.show() } }
         // --selftest: exercise the library's rules that have no screen of their own, print the results, quit.
