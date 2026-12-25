@@ -5,6 +5,12 @@ set -euo pipefail
 
 URL="${MARKX_URL:-https://github.com/bahadirnuroglu/MarkX/releases/latest/download/MarkX.zip}"
 DEST="${MARKX_DEST:-/Applications}"
+# On a Mac where this account may not write to /Applications (a managed one, say), it goes into
+# the Applications folder of the account instead. MarkX works the same from there.
+if [ -z "${MARKX_DEST:-}" ] && [ ! -w "$DEST" ]; then
+  DEST="$HOME/Applications"
+  mkdir -p "$DEST"
+fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
@@ -14,7 +20,7 @@ ditto -x -k "$TMP/MarkX.zip" "$TMP/out"
 [ -d "$TMP/out/MarkX.app" ] || { echo "İndirilen dosyada MarkX.app yok."; exit 1; }
 
 # Close a running copy so it can be replaced. Your library lives elsewhere and is not touched.
-if [ "$DEST" = "/Applications" ]; then
+if [ -z "${MARKX_DEST:-}" ]; then
   osascript -e 'tell application id "co.hubx.bookmarkx" to quit' >/dev/null 2>&1 || true
   sleep 1
 fi

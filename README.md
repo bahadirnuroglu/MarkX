@@ -10,7 +10,11 @@ macOS 14 ya da üstü gerekir. Terminal'i aç, şu satırı yapıştır:
 curl -fsSL https://raw.githubusercontent.com/bahadirnuroglu/MarkX/main/scripts/get.sh | bash
 ```
 
-Hazır uygulamayı indirir, `/Applications/MarkX.app` olarak kurar ve açar. Xcode ya da başka bir şey kurmak gerekmez. Güncellemek için aynı satırı yeniden çalıştır.
+Hazır uygulamayı indirir, `/Applications/MarkX.app` olarak kurar ve açar. Xcode ya da başka bir şey kurmak gerekmez. `/Applications` klasörüne yazamayan bir hesapta `~/Applications` altına kurar.
+
+Güncelleme: yeni sürüm çıkınca MarkX açılışta haber verir; “Güncelle” yeni sürümü indirir, yerine koyar ve uygulamayı yeniden açar (1.3 ve sonrası). Aynı satırı yeniden çalıştırmak da günceller.
+
+Uygulamanın yaptığı her şey, kısa bölümler halinde: menüden **Yardım › MarkX Rehberi** (⌘?).
 
 Kitaplığın `~/Library/Application Support/BookmarkX/` altında durur; kurulum ve güncelleme ona dokunmaz.
 
