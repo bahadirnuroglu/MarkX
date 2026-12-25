@@ -151,8 +151,10 @@ struct GlobeView: View {
         let cells: [(lon: Double, lat: Double)]
 
         static func make(count: Int, cellWidth: Double, cellHeight: Double) -> Layout {
-            // Never so small that a card wraps a third of the way round.
-            var radius = max(cellWidth * 1.15, (Double(max(count, 1)) * cellWidth * cellHeight / (4 * .pi)).squareRoot())
+            // The globe never starts small: it is a big ball from the first item (room for a couple of
+            // hundred cards, each curving away only gently), and what has been saved so far covers a
+            // patch of it that spreads as more comes in. Once that ball is full, it grows.
+            var radius = max(cellWidth / 0.27, (Double(max(count, 1)) * cellWidth * cellHeight / (4 * .pi)).squareRoot())
             while true {
                 let rings = max(3, Int(.pi * radius / cellHeight))
                 var cells: [(lon: Double, lat: Double)] = []
@@ -626,6 +628,8 @@ final class GlobeLayerView: NSView {
     private var queue: [Item.ID] = []
     private var loading: Set<String> = []
     private var draining = false
+    /// Thumbnails that could not be read: their cards are drawn without a picture, once.
+    private var unreadable: Set<String> = []
     private var lastZoom = 0.0
     private var zoomChanged = 0.0
     private var settleTimer: Timer?
@@ -774,7 +778,7 @@ final class GlobeLayerView: NSView {
         if let name = card.item.thumbName {
             let pixels = GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step))
             Task { @MainActor [weak self] in
-                _ = await ThumbCache.shared.prepare(named: name, pixels: pixels)
+                if await ThumbCache.shared.prepare(named: name, pixels: pixels) == nil { self?.unreadable.insert(name) }
                 self?.enqueue(id)
             }
         } else {
@@ -807,6 +811,13 @@ final class GlobeLayerView: NSView {
                     guard card.key != wanted else { continue }
                     let image = card.item.thumbName.flatMap {
                         ThumbCache.shared.ready(named: $0, pixels: GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step)))
+                    }
+                    // The card changed size while its picture was being read (a zoom, the window settling):
+                    // the picture for the new size is asked for, instead of drawing the card without one.
+                    if image == nil, let name = card.item.thumbName, !self.unreadable.contains(name),
+                       GlobeCardStore.shared.picture(wanted) == nil {
+                        self.request(id)
+                        continue
                     }
                     let picture = GlobeCardStore.shared.picture(wanted)
                         ?? GlobeCardStore.shared.draw(card.item, key: wanted, step: card.step, aspect: self.aspect,
