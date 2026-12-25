@@ -1290,7 +1290,7 @@ final class ThumbCache: @unchecked Sendable {
 
     /// A thumbnail was made again (new picture for the same item).
     func forget(_ name: String) {
-        for pixels in [320, 640, 1000] { ready.removeObject(forKey: "\(name)@\(pixels)" as NSString) }
+        for pixels in [128, 320, 640, 1000] { ready.removeObject(forKey: "\(name)@\(pixels)" as NSString) }
         cache.removeObject(forKey: name as NSString)
     }
 

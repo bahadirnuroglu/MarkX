@@ -5,7 +5,9 @@ import SwiftUI
 /// input moves a target, and what is drawn chases it a little on every screen refresh.
 @MainActor
 final class GlobeMotion: NSObject, ObservableObject {
-    static let zoomRange = 0.25...2.2
+    static let zoomRange = 0.02...2.2
+    /// The farthest out: far enough to see the whole globe (set by the view, which knows how big it is).
+    var minZoom = 0.25
     private static let zoomKey = "globe.zoom"
 
     @Published private(set) var pan = CGSize.zero
@@ -50,10 +52,17 @@ final class GlobeMotion: NSObject, ObservableObject {
 
     var destination: CGSize { target }
 
+    /// A zoom kept from before may be farther out than this globe allows.
+    func keepZoomInRange() {
+        guard zoomTarget < minZoom else { return }
+        zoomTarget = minZoom
+        start()
+    }
+
     /// Zooms by `factor`, keeping what is under `point` (window coordinates) under it.
     func zoom(by factor: Double, toward point: CGPoint?) {
         let old = zoomTarget
-        let new = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, old * factor))
+        let new = min(Self.zoomRange.upperBound, max(minZoom, old * factor))
         guard new != old else { return }
         zoomTarget = new
         let r0 = baseRadius * old, r1 = baseRadius * new
@@ -131,14 +140,62 @@ struct GlobeView: View {
 
     /// Pixels between neighbouring cards at the centre of the view.
     private let gap = 14.0
-    private let stepX = 0.27
     private var pan: CGSize { motion.pan }
 
-    private var columns: Int { max(1, Int((Double(items.count) * 1.6).squareRoot().rounded(.up))) }
-    private var rows: Int { max(1, Int((Double(items.count) / Double(columns)).rounded(.up))) }
+    /// Where the cards sit on the globe: rings of cells from pole to pole, as many in a ring as fit
+    /// around it there, on a globe just big enough to hold every item once. The first item faces
+    /// you when the globe is at rest, the next ones spread out around it, the last are at the back.
+    fileprivate struct Layout {
+        /// The globe's radius in card-sized units of screen (at zoom 1).
+        let radius: Double
+        let cells: [(lon: Double, lat: Double)]
+
+        static func make(count: Int, cellWidth: Double, cellHeight: Double) -> Layout {
+            // Never so small that a card wraps a third of the way round.
+            var radius = max(cellWidth * 1.15, (Double(max(count, 1)) * cellWidth * cellHeight / (4 * .pi)).squareRoot())
+            while true {
+                let rings = max(3, Int(.pi * radius / cellHeight))
+                var cells: [(lon: Double, lat: Double)] = []
+                for ring in 0..<rings {
+                    let lat = -Double.pi / 2 + (Double(ring) + 0.5) * .pi / Double(rings)
+                    let around = Int(2 * .pi * radius * cos(lat) / cellWidth)
+                    // The very top and bottom, where fewer than three would fit, stay bare.
+                    guard around >= 3 else { continue }
+                    let shift = ring.isMultiple(of: 2) ? 0.0 : 0.5
+                    for column in 0..<around {
+                        var lon = 2 * .pi * (Double(column) + shift) / Double(around)
+                        if lon > .pi { lon -= 2 * .pi }
+                        cells.append((lon, lat))
+                    }
+                }
+                if cells.count >= count {
+                    func away(_ cell: (lon: Double, lat: Double)) -> Double { acos(max(-1, min(1, cos(cell.lat) * cos(cell.lon)))) }
+                    return Layout(radius: radius, cells: cells.sorted { away($0) < away($1) })
+                }
+                radius *= 1.03
+            }
+        }
+    }
+
+    /// The layout is worked out once for a library of a size, not on every frame of a turn.
+    private final class LayoutCache {
+        var key = ""
+        var layout = Layout(radius: 1, cells: [])
+    }
+    @State private var layoutCache = LayoutCache()
+
+    private func layout(cardWidth: Double, cardHeight: Double) -> Layout {
+        let key = "\(items.count)|\(Int(cardWidth))"
+        if layoutCache.key != key {
+            layoutCache.key = key
+            layoutCache.layout = Layout.make(count: items.count, cellWidth: cardWidth + gap, cellHeight: cardHeight + gap + 4)
+        }
+        return layoutCache.layout
+    }
 
     private struct Metrics {
-        let radius, cardWidth, cardHeight, stepY: Double
+        let radius, cardWidth, cardHeight: Double
+        let layout: Layout
         /// Cards are laid out at this many times their normal size, text included, so they stay sharp up close.
         let zoom: Double
         /// How strongly a turned card narrows toward its far edge: the card's width over the viewing distance.
@@ -149,9 +206,9 @@ struct GlobeView: View {
         let zoom = motion.zoom
         let cardWidth = min(340, max(210, size.width * 0.24))
         let cardHeight = cardWidth * 0.76
-        let radius = (cardWidth + gap) * zoom / stepX
-        return Metrics(radius: radius, cardWidth: cardWidth, cardHeight: cardHeight,
-                       stepY: (cardHeight + gap + 4) * zoom / radius, zoom: zoom,
+        let layout = layout(cardWidth: cardWidth, cardHeight: cardHeight)
+        let radius = layout.radius * zoom
+        return Metrics(radius: radius, cardWidth: cardWidth, cardHeight: cardHeight, layout: layout, zoom: zoom,
                        perspective: cardWidth * zoom / (radius * 2.4))
     }
 
@@ -165,6 +222,15 @@ struct GlobeView: View {
             let places = placements(m)
             let cardSize = CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
             ZStack {
+                // The globe itself: a dark ball the cards lie on, so its shape reads where cards are
+                // edge-on at the rim and where there are none.
+                Circle()
+                    .fill(RadialGradient(colors: [Color(white: 0.13), Color(white: 0.075), Color(white: 0.03)],
+                                         center: UnitPoint(x: 0.42, y: 0.36), startRadius: 0, endRadius: radius * 1.25))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
+                    .frame(width: radius * 2, height: radius * 2)
+                    .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
+                    .allowsHitTesting(false)
                 // Every card is a picture on a layer that the graphics card moves; nothing is laid out again
                 // while the globe turns. (As SwiftUI views, a few hundred cards were rebuilt on every frame.)
                 GlobeLayers(places: places, cardSize: cardSize, zoom: m.zoom, perspective: m.perspective,
@@ -178,6 +244,7 @@ struct GlobeView: View {
                         .accessibilityLabel(place.item.displayTitle)
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { onOpen(place.item) }
+                        .rotationEffect(.radians(place.twist))
                         .rotation3DEffect(.radians(place.turn), axis: place.axis, perspective: m.perspective)
                         .scaleEffect(place.scale)
                         .opacity(place.opacity)
@@ -222,27 +289,29 @@ struct GlobeView: View {
             .onHover { hovering = $0 }
             .onAppear {
                 motion.baseRadius = baseRadius
-                updateLimit(m)
+                updateLimit(m, geo.size)
                 installScroll()
             }
+            .onChange(of: geo.size) { _, size in updateLimit(m, size) }
             .onChange(of: baseRadius) { _, new in
                 motion.baseRadius = new
-                updateLimit(m)
+                updateLimit(m, geo.size)
                 motion.nudge(.zero)
             }
             .zoomScroll(enabled: enabled) { factor, point in
                 motion.zoom(by: factor, toward: point)
             }
             .onChange(of: items.count) { _, _ in
-                updateLimit(m)
+                updateLimit(m, geo.size)
                 motion.nudge(.zero)
             }
             .onChange(of: focus) { _, id in
-                guard let id, let index = items.firstIndex(where: { $0.id == id }) else { return }
-                let row = index / columns, column = index % columns
-                let stagger = row.isMultiple(of: 2) ? 0.0 : 0.5
-                motion.move(to: CGSize(width: -(Double(column) - Double(columns - 1) / 2 + stagger) * stepX,
-                                       height: -(Double(row) - Double(rows - 1) / 2) * m.stepY))
+                guard let id, let index = items.firstIndex(where: { $0.id == id }), index < m.layout.cells.count else { return }
+                let cell = m.layout.cells[index]
+                // Round the globe the short way from where it is now.
+                let here = motion.destination.width
+                let turns = ((here + cell.lon) / (2 * .pi)).rounded()
+                motion.move(to: CGSize(width: -cell.lon + turns * 2 * .pi, height: -cell.lat))
             }
             .onDisappear {
                 if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
@@ -259,38 +328,52 @@ struct GlobeView: View {
         /// The card's tilt as a single rotation: how far, and around what.
         let turn: Double
         let axis: (x: CGFloat, y: CGFloat, z: CGFloat)
+        /// Its turn in its own plane, so its top edge runs along its ring of the globe.
+        let twist: Double
         var id: Item.ID { item.id }
     }
 
     private func placements(_ m: Metrics) -> [Placement] {
-        let columns = columns, rows = rows, radius = m.radius
+        let radius = m.radius
         let distance = radius * 2.4
+        let cells = m.layout.cells
+        let sinPitch = sin(pan.height), cosPitch = cos(pan.height)
         var result: [Placement] = []
-        for (index, item) in items.enumerated() {
-            let row = index / columns, column = index % columns
-            let stagger = row.isMultiple(of: 2) ? 0.0 : 0.5
-            let ax = (Double(column) - Double(columns - 1) / 2 + stagger) * stepX + pan.width
-            let ay = (Double(row) - Double(rows - 1) / 2) * m.stepY + pan.height
-            guard abs(ax) < 1.3, abs(ay) < 1.2 else { continue }
-            let facing = cos(ax) * cos(ay)
-            guard facing > 0.25 else { continue }
+        for (index, item) in items.enumerated() where index < cells.count {
+            let cell = cells[index]
+            let lon = cell.lon + pan.width
+            let cosLat = cos(cell.lat), sinLat = sin(cell.lat)
+            // The point on the ball, turned round its upright axis and then tipped toward or away from you.
+            // x is right, y is down, z is toward you.
+            let nx = cosLat * sin(lon)
+            let y0 = sinLat, z0 = cosLat * cos(lon)
+            let ny = y0 * cosPitch + z0 * sinPitch
+            let facing = -y0 * sinPitch + z0 * cosPitch
+            // The far side and the very rim are not drawn.
+            guard facing > 0.06 else { continue }
             let scale = distance / (distance + radius * (1 - facing))
-            // The card leans straight away from the middle of the view, by as much as it is off-centre.
-            // No twist around its own face: cards stay upright, like the reference, and rows stay rows.
-            let sx = sin(ax) * cos(ay), sy = sin(ay)
-            let off = (sx * sx + sy * sy).squareRoot()
-            // A little less than the true angle: at the full amount the corner cards turn into diamonds.
-            let turn = acos(min(1, max(-1, facing))) * 0.72
-            let axis: (x: CGFloat, y: CGFloat, z: CGFloat) = off < 1e-6 ? (0, 1, 0) : (-sy / off, sx / off, 0)
+            // The card lies flat on the ball: it leans away from the middle of the view by its angle there…
+            let off = (nx * nx + ny * ny).squareRoot()
+            let turn = acos(min(1, max(-1, facing)))
+            let axis: (x: CGFloat, y: CGFloat, z: CGFloat) = off < 1e-6 ? (0, 1, 0) : (-ny / off, nx / off, 0)
+            // …and turns in its own plane so its top edge follows its ring (east on the ball).
+            let ex = cos(lon), ez = -sin(lon)
+            let ey = ez * sinPitch, ezz = ez * cosPitch
+            let k = 1 / (1 + facing)
+            // Where the lean alone would leave the card's own right and down edges.
+            let rx = 1 - nx * nx * k, ry = -nx * ny * k, rz = -nx
+            let dx = -nx * ny * k, dy = 1 - ny * ny * k, dz = -ny
+            let twist = atan2(ex * dx + ey * dy + ezz * dz, ex * rx + ey * ry + ezz * rz)
             result.append(Placement(
                 item: item,
-                x: radius * sin(ax),
-                y: radius * sin(ay),
+                x: radius * nx,
+                y: radius * ny,
                 scale: scale,
-                opacity: min(1, max(0, (facing - 0.25) / 0.25)),
+                opacity: min(1, max(0, (facing - 0.06) / 0.22)),
                 depth: facing,
                 turn: turn,
-                axis: axis))
+                axis: axis,
+                twist: twist))
         }
         return result
     }
@@ -310,8 +393,13 @@ struct GlobeView: View {
         }
     }
 
-    private func updateLimit(_ m: Metrics) {
-        motion.limit = CGSize(width: Double(columns) / 2 * stepX, height: Double(rows) / 2 * m.stepY)
+    private func updateLimit(_ m: Metrics, _ viewSize: CGSize) {
+        // Round and round sideways; up and down as far as just short of the poles.
+        motion.limit = CGSize(width: 1e9, height: 1.25)
+        // Far enough out to see the whole ball with room around it, and no farther.
+        let ball = m.layout.radius
+        motion.minZoom = min(1, max(GlobeMotion.zoomRange.lowerBound, min(viewSize.width, viewSize.height) * 0.36 / ball))
+        motion.keepZoomInRange()
     }
 
     private func installScroll() {
@@ -472,10 +560,12 @@ private final class GlobeCardStore {
     }()
 
     /// The card picture is asked for in steps of size, so a slow zoom doesn't redraw every card at every step.
-    static func step(_ pixelWidth: Double) -> Int { Int((log(max(8, pixelWidth)) / log(1.18)).rounded()) }
+    /// (Below 72 pixels a card is a speck on the far globe: one picture serves every size of speck,
+    /// or zooming the whole globe would redraw thousands of them again and again.)
+    static func step(_ pixelWidth: Double) -> Int { Int((log(max(72, pixelWidth)) / log(1.18)).rounded()) }
     static func width(ofStep step: Int) -> Double { pow(1.18, Double(step)) }
     /// Small cards are made from a small unpacking of the thumbnail, large ones from all of it.
-    nonisolated static func thumbPixels(_ pixelWidth: Double) -> Int { pixelWidth > 560 ? 1000 : pixelWidth > 260 ? 640 : 320 }
+    nonisolated static func thumbPixels(_ pixelWidth: Double) -> Int { pixelWidth > 560 ? 1000 : pixelWidth > 260 ? 640 : pixelWidth > 110 ? 320 : 128 }
 
     static func key(_ item: Item, step: Int, selected: Bool, focused: Bool) -> String {
         "\(item.id)|\(step)|\(selected ? 1 : 0)\(focused ? 1 : 0)|\(item.title.hashValue)|\(item.thumbName ?? "-")|\(item.kind.rawValue)"
@@ -661,7 +751,8 @@ final class GlobeLayerView: NSView {
             var eye = CATransform3DIdentity
             eye.m34 = -1 / depth
             // (A layer turns the other way round from a SwiftUI view for the same angle.)
-            var t = CATransform3DMakeRotation(-place.turn, place.axis.x, place.axis.y, place.axis.z)
+            var t = CATransform3DMakeRotation(place.twist, 0, 0, 1)
+            t = CATransform3DConcat(t, CATransform3DMakeRotation(-place.turn, place.axis.x, place.axis.y, place.axis.z))
             t = CATransform3DConcat(t, eye)
             t = CATransform3DConcat(t, CATransform3DMakeScale(place.scale, place.scale, 1))
             layer.transform = t
