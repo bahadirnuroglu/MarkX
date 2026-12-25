@@ -763,8 +763,16 @@ enum FolderPrompt {
         return LibraryStore.shared.createFolder(name)
     }
 
+    /// True while the small prompt is up over another app (the floating bar must not close under it).
+    @MainActor static var floatingIsUp = false
+
     @MainActor
     static func ask(title: String, message: String, value: String, confirm: String) -> String? {
+        // From the floating bar, over whatever app you are in: the question comes up right there,
+        // like a system alert, instead of pulling MarkX's window forward.
+        if !NSApp.isActive || NSApp.keyWindow is NSPanel {
+            return askHere(title: title, message: message, value: value, confirm: confirm)
+        }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
@@ -776,6 +784,112 @@ enum FolderPrompt {
         alert.addButton(withTitle: "Vazgeç")
         alert.window.initialFirstResponder = field
         guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+}
+
+private final class PromptPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+/// Buttons of the small prompt end its modal run.
+private final class PromptTarget: NSObject {
+    @objc func confirm(_ sender: Any?) { NSApp.stopModal(withCode: .OK) }
+    @objc func cancel(_ sender: Any?) { NSApp.stopModal(withCode: .cancel) }
+}
+
+extension FolderPrompt {
+    /// The same question in a small panel that takes the keyboard without making MarkX the front app.
+    /// It comes up on the screen the pointer is on.
+    @MainActor
+    fileprivate static func askHere(title: String, message: String, value: String, confirm: String) -> String? {
+        let before = NSApp.keyWindow
+        let panel = PromptPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 10),
+                                styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
+        panel.isFloatingPanel = true
+        panel.level = .modalPanel
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.appearance = NSAppearance(named: .darkAqua)
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { panel.standardWindowButton(kind)?.isHidden = true }
+
+        let target = PromptTarget()
+        let icon = NSImageView(image: NSApp.applicationIconImage)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .boldSystemFont(ofSize: 13)
+        heading.alignment = .center
+        let detail = NSTextField(wrappingLabelWithString: message)
+        detail.font = .systemFont(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
+        detail.alignment = .center
+        let field = NSTextField(string: value)
+        field.placeholderString = "Klasör adı"
+        field.target = target
+        field.action = #selector(PromptTarget.confirm(_:))
+        let ok = NSButton(title: confirm, target: target, action: #selector(PromptTarget.confirm(_:)))
+        ok.keyEquivalent = "\r"
+        ok.bezelStyle = .rounded
+        ok.controlSize = .large
+        let cancel = NSButton(title: "Vazgeç", target: target, action: #selector(PromptTarget.cancel(_:)))
+        cancel.keyEquivalent = "\u{1b}"
+        cancel.bezelStyle = .rounded
+        cancel.controlSize = .large
+        let buttons = NSStackView(views: [cancel, ok])
+        buttons.distribution = .fillEqually
+        buttons.spacing = 8
+        let stack = NSStackView(views: [icon, heading, detail, field, buttons])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 8
+        stack.setCustomSpacing(12, after: icon)
+        stack.setCustomSpacing(14, after: detail)
+        stack.setCustomSpacing(16, after: field)
+        stack.edgeInsets = NSEdgeInsets(top: 22, left: 18, bottom: 18, right: 18)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let backdrop = NSVisualEffectView()
+        backdrop.material = .hudWindow
+        backdrop.blendingMode = .behindWindow
+        backdrop.state = .active
+        backdrop.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: backdrop.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor),
+            backdrop.widthAnchor.constraint(equalToConstant: 280),
+            icon.widthAnchor.constraint(equalToConstant: 56),
+            icon.heightAnchor.constraint(equalToConstant: 56),
+            field.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            buttons.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36),
+            detail.widthAnchor.constraint(lessThanOrEqualTo: stack.widthAnchor, constant: -36),
+        ])
+        panel.contentView = backdrop
+        panel.layoutIfNeeded()
+        panel.setContentSize(backdrop.fittingSize)
+
+        // Where an alert would be: a little above the middle of the screen the pointer is on.
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
+        if let area = screen?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: (area.midX - panel.frame.width / 2).rounded(),
+                                         y: (area.minY + area.height * 0.58 - panel.frame.height / 2).rounded()))
+        }
+        floatingIsUp = true
+        panel.makeKeyAndOrderFront(nil)
+        panel.makeFirstResponder(field)
+        let answer = NSApp.runModal(for: panel)
+        panel.orderOut(nil)
+        floatingIsUp = false
+        // Back to the bar it was asked from.
+        before?.makeKeyAndOrderFront(nil)
+        guard answer == .OK else { return nil }
         let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
     }

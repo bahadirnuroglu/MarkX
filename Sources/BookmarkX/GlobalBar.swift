@@ -139,6 +139,8 @@ final class GlobalBar: NSObject, NSWindowDelegate {
 
     private func hideUnlessDragging() {
         guard let panel, panel.isVisible, !panel.isKeyWindow else { return }
+        // A question asked from the bar (a new folder's name) is up: the bar waits behind it.
+        if FolderPrompt.floatingIsUp { return }
         if NSEvent.pressedMouseButtons != 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.hideUnlessDragging() }
             return

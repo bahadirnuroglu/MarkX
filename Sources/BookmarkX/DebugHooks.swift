@@ -243,6 +243,12 @@ enum DebugHooks {
                 if let url = URL(string: String(link)) { LibraryStore.shared.add(.url(url), keywords: ["deneme"]) }
             }
         }
+        // --ask-folder: put up the new-folder question the way the floating bar does, to look at it.
+        if args.contains("--ask-folder") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                MainActor.assumeIsolated { print("asked: \(FolderPrompt.create()?.name ?? "-")") }
+            }
+        }
         // --shoot <url> <png>: take a page picture and write it, to see what the web view gives.
         if let link = value(after: "--shoot"), let url = URL(string: link), let out = args.last {
             Task { @MainActor in
