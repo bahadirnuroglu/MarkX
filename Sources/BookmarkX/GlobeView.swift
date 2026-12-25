@@ -224,15 +224,7 @@ struct GlobeView: View {
             let places = placements(m)
             let cardSize = CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
             ZStack {
-                // The globe itself: a dark ball the cards lie on, so its shape reads where cards are
-                // edge-on at the rim and where there are none.
-                Circle()
-                    .fill(RadialGradient(colors: [Color(white: 0.13), Color(white: 0.075), Color(white: 0.03)],
-                                         center: UnitPoint(x: 0.42, y: 0.36), startRadius: 0, endRadius: radius * 1.25))
-                    .overlay(Circle().strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
-                    .frame(width: radius * 2, height: radius * 2)
-                    .shadow(color: .black.opacity(0.5), radius: 40, y: 20)
-                    .allowsHitTesting(false)
+                // The ball itself is not drawn: only the cards are, and their curve is what shows its shape.
                 // Every card is a picture on a layer that the graphics card moves; nothing is laid out again
                 // while the globe turns. (As SwiftUI views, a few hundred cards were rebuilt on every frame.)
                 GlobeLayers(places: places, cardSize: cardSize, zoom: m.zoom, perspective: m.perspective,
