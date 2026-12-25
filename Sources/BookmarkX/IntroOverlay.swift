@@ -1,31 +1,50 @@
 import AppKit
 import SwiftUI
 
-/// The opening and the introduction are not shown inside the library window: they take the whole
-/// screen. The desktop goes out of focus and dim behind them, the film plays over it at full size,
-/// and the introduction follows on the same stage. When it is done the stage fades and the library
+/// The opening and the introduction are not shown inside the library window: they have a stage of
+/// their own, a rounded pane over the middle of the screen that takes eight tenths of it each way.
+/// What is behind shows through out of focus and dim, the film plays on the pane, and the
+/// introduction follows on the same stage. When it is done the stage fades and the library
 /// is there underneath.
 @MainActor
 enum IntroOverlay {
     private static var window: NSWindow?
+    /// How much of the free screen the stage takes, each way.
+    private static let share = 0.8
 
     static var isUp: Bool { window != nil }
 
     static func present(onFinish: @escaping () -> Void) {
         guard window == nil else { return }
         guard let screen = NSApp.mainWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first else { onFinish(); return }
-        let stage = StageWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        // Eight tenths of the screen each way, in the middle of what the menu bar and the Dock leave free.
+        let free = screen.visibleFrame
+        let size = NSSize(width: (free.width * Self.share).rounded(), height: (free.height * Self.share).rounded())
+        let frame = NSRect(x: (free.midX - size.width / 2).rounded(), y: (free.midY - size.height / 2).rounded(),
+                           width: size.width, height: size.height)
+        // The very first time, the library opens at the same place and size, so it is what is found
+        // there when the stage fades.
+        if !UserDefaults.standard.bool(forKey: IntroView.seenKey) {
+            let library = NSApp.mainWindow ?? NSApp.windows.first { !($0 is NSPanel) && $0.isVisible && $0.styleMask.contains(.titled) }
+            library?.setFrame(frame, display: true)
+        }
+        let stage = StageWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         stage.isOpaque = false
         stage.backgroundColor = .clear
-        stage.hasShadow = false
+        stage.hasShadow = true
         stage.isReleasedWhenClosed = false
         // Over every ordinary window, under the Dock, the menu bar and MarkX's own floating bar
         // (the introduction asks you to try the shortcut, and the bar has to come up over it).
         stage.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         stage.collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]
-        stage.contentView = NSHostingView(rootView: IntroStage(finish: { dismiss(then: onFinish) })
+        let content = NSHostingView(rootView: IntroStage(finish: { dismiss(then: onFinish) })
             .environmentObject(LibraryStore.shared))
-        stage.setFrame(screen.frame, display: true)
+        content.wantsLayer = true
+        content.layer?.cornerRadius = 18
+        content.layer?.cornerCurve = .continuous
+        content.layer?.masksToBounds = true
+        stage.contentView = content
+        stage.setFrame(frame, display: true)
         stage.alphaValue = 0
         window = stage
         NSApp.activate(ignoringOtherApps: true)
