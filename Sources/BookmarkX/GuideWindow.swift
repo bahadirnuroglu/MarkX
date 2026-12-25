@@ -110,6 +110,11 @@ struct GuideView: View {
                 "Klasör sekmesine sağ tık › Klasörü Paylaş: klasör tek bir dosya olur.",
                 "Alan kişi dosyayı MarkX penceresine bırakır (ya da ⌘O), içindekilere bakar ve istediklerini kendi kitaplığına ekler.",
             ]),
+            GuideSection(symbol: "arrow.down.circle", title: "Güncellemeler", lines: [
+                "Yeni bir sürüm çıktığında MarkX açılışta haber verir; sağ üstte de bir ok belirir.",
+                "“Güncelle” yeni sürümü indirir, yerine koyar ve MarkX'i yeniden açar. Kitaplığına dokunulmaz.",
+                "“Sonra” dersen o sürüm için bir daha sorulmaz; oktan ya da Ayarlar'dan her zaman güncelleyebilirsin.",
+            ]),
             GuideSection(symbol: "lock", title: "Verilerin", lines: [
                 "Her şey bu Mac'te durur. Bulut yok, hesap yok, eşitleme yok.",
                 "Başka bir cihaza geçmenin yolu yukarıdaki tek dosyadır.",

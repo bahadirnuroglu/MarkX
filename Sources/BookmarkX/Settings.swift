@@ -18,6 +18,12 @@ final class AppSettings: ObservableObject {
     @Published private(set) var backupFolder: URL = AppSettings.storedFolder
     @Published private(set) var lastBackup: Date? = UserDefaults.standard.object(forKey: "backup.last") as? Date
     @Published private(set) var newerVersion: String?
+    /// What the newer version brings, a few short lines from its release note.
+    @Published private(set) var updateNotes: [String] = UserDefaults.standard.stringArray(forKey: "update.notes") ?? []
+    /// The version whose notice was put away with "Sonra": the strip does not come back for it.
+    @Published private(set) var dismissedVersion: String? = UserDefaults.standard.string(forKey: "update.dismissed")
+    /// The update is being fetched or put in place.
+    @Published private(set) var updating = false
     @Published var message: String?
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
@@ -110,7 +116,112 @@ final class AppSettings: ObservableObject {
         defaults.set(Date(), forKey: "update.checked")
         let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         defaults.set(latest, forKey: "update.seen")
+        updateNotes = Self.notes(from: json["body"] as? String ?? "")
+        defaults.set(updateNotes, forKey: "update.notes")
         newerVersion = Self.isNewer(latest, than: Self.version) ? latest : nil
+    }
+
+    /// The first few lines of a release note, without its list marks and headings.
+    static func notes(from body: String) -> [String] {
+        body.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "-*#•> \t")) }
+            .map { $0.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "") }
+            .filter { !$0.isEmpty && !$0.lowercased().hasPrefix("curl ") && !$0.hasPrefix("http") }
+            .prefix(3).map { String($0) }
+    }
+
+    /// Debug: act as if this version had come out, to look at how it is announced.
+    func pretendUpdate(_ version: String) {
+        newerVersion = version
+        updateNotes = ["Klasör sekmeleri fareyle kaydırılıyor", "Küre gerçek bir küre oldu"]
+        dismissedVersion = nil
+    }
+
+    /// Whether the strip that announces the update should be up.
+    var announcesUpdate: Bool { newerVersion != nil && (updating || dismissedVersion != newerVersion) }
+
+    /// "Sonra": the strip goes away for this version; the arrow in the top bar stays.
+    func dismissUpdate() {
+        dismissedVersion = newerVersion
+        UserDefaults.standard.set(newerVersion, forKey: "update.dismissed")
+    }
+
+    static var updateSource: URL {
+        // (A test can point this at a file of its own.)
+        ProcessInfo.processInfo.environment["MARKX_UPDATE_URL"].flatMap(URL.init(string:))
+            ?? URL(string: "https://github.com/bahadirnuroglu/MarkX/releases/latest/download/MarkX.zip")!
+    }
+
+    /// One click: fetches the newest MarkX, checks it, puts it where this copy is, and opens it.
+    /// Nothing happens without that click, and the library (which lives elsewhere) is not touched.
+    /// MarkX only quits once the new copy is here and has been checked, so a failed download costs nothing.
+    func installUpdate() async {
+        guard !updating else { return }
+        updating = true
+        defer { updating = false }
+        let fm = FileManager.default
+        let app = Bundle.main.bundleURL
+        let work = fm.temporaryDirectory.appending(path: "markx-update-\(UUID().uuidString)")
+        func fail(_ why: String) {
+            try? fm.removeItem(at: work)
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Güncelleme yapılamadı"
+            alert.informativeText = "\(why)\n\nİstersen Terminal'den de güncelleyebilirsin; komut:\n\(Self.updateCommand)"
+            alert.addButton(withTitle: "Tamam")
+            alert.addButton(withTitle: "Komutu kopyala")
+            if alert.runModal() == .alertSecondButtonReturn { ItemActions.copy(string: Self.updateCommand) }
+        }
+        guard app.pathExtension == "app", fm.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
+            return fail("MarkX'in bulunduğu klasöre yazılamıyor (\(app.deletingLastPathComponent().path)).")
+        }
+        do {
+            try fm.createDirectory(at: work, withIntermediateDirectories: true)
+            let zip = work.appending(path: "MarkX.zip")
+            let (downloaded, response) = try await URLSession.shared.download(from: Self.updateSource)
+            if let http = response as? HTTPURLResponse, http.statusCode != 200 { return fail("İndirme başarısız oldu (\(http.statusCode)).") }
+            try fm.moveItem(at: downloaded, to: zip)
+            try await Backup.ditto(["-x", "-k", zip.path, work.appending(path: "out").path])
+        } catch {
+            return fail("İndirilemedi: \(error.localizedDescription)")
+        }
+        let fresh = work.appending(path: "out/MarkX.app")
+        guard let info = NSDictionary(contentsOf: fresh.appending(path: "Contents/Info.plist")),
+              let version = info["CFBundleShortVersionString"] as? String,
+              fm.isExecutableFile(atPath: fresh.appending(path: "Contents/MacOS/MarkX").path) else {
+            return fail("İndirilen dosyada MarkX bulunamadı.")
+        }
+        guard Self.isNewer(version, than: Self.version) else { return fail("İndirilen sürüm (\(version)) sendekinden yeni değil.") }
+        // The swap happens after this copy has quit, so it is done by a small script that outlives it:
+        // wait for MarkX to be gone, set the old copy aside, put the new one in, and only then drop the
+        // old one (if the new one cannot be put in, the old one comes back).
+        let script = """
+        APP="$1"; PID="$2"; NEW="$3"; WORK="$4"
+        for i in $(seq 1 100); do kill -0 "$PID" 2>/dev/null || break; sleep 0.1; done
+        rm -rf "$APP.eski"
+        mv "$APP" "$APP.eski" || exit 1
+        if ditto "$NEW" "$APP"; then
+          xattr -dr com.apple.quarantine "$APP" 2>/dev/null
+          rm -rf "$APP.eski"
+          EXT="$HOME/MarkX Extension"
+          if [ -d "$EXT" ] && [ -z "$MARKX_UPDATE_NO_OPEN" ]; then rm -rf "$EXT"; ditto "$APP/Contents/Resources/Extension" "$EXT"; fi
+        else
+          rm -rf "$APP"; mv "$APP.eski" "$APP"
+        fi
+        rm -rf "$WORK"
+        [ -z "$MARKX_UPDATE_NO_OPEN" ] && open "$APP"
+        exit 0
+        """
+        let file = work.appending(path: "swap.sh")
+        guard (try? script.write(to: file, atomically: true, encoding: .utf8)) != nil else { return fail("Güncelleme hazırlanamadı.") }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        // Started through `nohup … &` so it is nobody's child when MarkX goes.
+        process.arguments = ["-c", "nohup /bin/bash \"$0\" \"$@\" >/dev/null 2>&1 &", file.path, app.path,
+                             String(ProcessInfo.processInfo.processIdentifier), fresh.path, work.path]
+        guard (try? process.run()) != nil else { return fail("Güncelleme başlatılamadı.") }
+        UserDefaults.standard.removeObject(forKey: "update.dismissed")
+        NSApp.terminate(nil)
     }
 
     static func isNewer(_ a: String, than b: String) -> Bool {
@@ -128,11 +239,12 @@ final class AppSettings: ObservableObject {
         guard let newerVersion else { return }
         let alert = NSAlert()
         alert.messageText = "MarkX \(newerVersion) çıktı"
-        alert.informativeText = "Sende \(Self.version) var. Güncellemek için Terminal'i aç, komutu yapıştır ve Enter'a bas. Kitaplığına dokunulmaz.\n\n\(Self.updateCommand)"
-        alert.addButton(withTitle: "Komutu kopyala")
+        let news = updateNotes.isEmpty ? "" : "\n\n" + updateNotes.map { "• " + $0 }.joined(separator: "\n")
+        alert.informativeText = "Sende \(Self.version) var. Güncelle dersen MarkX yeni sürümü indirir, yerine koyar ve yeniden açılır. Kitaplığına dokunulmaz." + news
+        alert.addButton(withTitle: "Güncelle")
         alert.addButton(withTitle: "Sonra")
         if alert.runModal() == .alertFirstButtonReturn {
-            ItemActions.copy(string: Self.updateCommand)
+            Task { await installUpdate() }
         }
     }
 }
@@ -213,7 +325,9 @@ struct SettingsView: View {
                 row("Tarayıcı eklentisi", "Sağ tıkla kaydet; bir panonun ya da koleksiyonun tamamını tek seferde al.") {
                     small("Kur…") { ExtensionHelp.install() }
                 }
-                row("Sürüm \(AppSettings.version)", settings.newerVersion.map { "\($0) çıktı." } ?? "Güncelsin.") {
+                row("Sürüm \(AppSettings.version)", settings.newerVersion.map { version in
+                    settings.updating ? "\(version) indiriliyor…" : (["\(version) çıktı."] + settings.updateNotes).joined(separator: " ")
+                } ?? "Güncelsin.") {
                     if settings.newerVersion != nil { small("Güncelle…") { settings.showUpdate() } }
                 }
                 if let message = settings.message {

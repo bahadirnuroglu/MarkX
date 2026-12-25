@@ -82,6 +82,7 @@ struct MainView: View {
                     topBar
                     Spacer(minLength: 0)
                     busyPill
+                    updateStrip
                     undoToast
                     if !selection.isEmpty { selectionBar }
                     CommandBarView(model: bar)
@@ -630,6 +631,50 @@ struct MainView: View {
             }
             .padding(.horizontal, 18)
             .frame(height: 42)
+            .glass(in: Capsule())
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private var updateStrip: some View {
+        if settings.announcesUpdate, let version = settings.newerVersion {
+            HStack(spacing: 12) {
+                if settings.updating {
+                    ProgressView().controlSize(.small)
+                    Text("MarkX \(version) indiriliyor…")
+                        .font(.system(size: 13, weight: .medium))
+                } else {
+                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("MarkX \(version) çıktı").font(.system(size: 13, weight: .semibold))
+                        if let first = settings.updateNotes.first {
+                            Text(first).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                    Button { Task { await settings.installUpdate() } } label: {
+                        Text("Güncelle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 12)
+                            .frame(height: 26)
+                            .background(Capsule().fill(Color.white))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Yeni sürümü indirir, yerine koyar ve MarkX'i yeniden açar. Kitaplığına dokunulmaz.")
+                    Button { withAnimation(Motion.spring) { settings.dismissUpdate() } } label: {
+                        Text("Sonra").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 6).frame(height: 26).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Bu sürüm için bir daha sorma. Sağ üstteki oktan her zaman güncelleyebilirsin.")
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .frame(height: 46)
+            .frame(maxWidth: 520)
+            .fixedSize()
             .glass(in: Capsule())
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }

@@ -27,6 +27,14 @@ enum DebugHooks {
         }
         // --settings / --keywords: open that window, so it can be captured.
         if args.contains("--settings") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ShortcutsWindow.show() } }
+        // --pretend-update <version>: show the update strip. --self-update: run the one-click update now
+        // (with MARKX_UPDATE_URL pointing at a zip, and MARKX_UPDATE_NO_OPEN so the new copy is not opened).
+        if let version = value(after: "--pretend-update") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { AppSettings.shared.pretendUpdate(version) } }
+        }
+        if args.contains("--self-update") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Task { @MainActor in await AppSettings.shared.installUpdate() } }
+        }
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
         if args.contains("--keywords") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { KeywordsWindow.show() } }
         // --selftest: exercise the library's rules that have no screen of their own, print the results, quit.
