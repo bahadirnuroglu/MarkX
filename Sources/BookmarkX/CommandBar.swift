@@ -531,29 +531,38 @@ struct CommandBarView: View {
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
                 }
-                Button { model.clear() } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.tertiary)
+                // The floating bar has one X for both jobs (below), not two side by side.
+                if onClose == nil {
+                    Button { model.clear() } label: {
+                        Image(systemName: "xmark.circle.fill").font(.system(size: 15)).foregroundStyle(.tertiary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Temizle")
+                }
+            }
+            // Choosing a file opens a file window, which belongs to MarkX itself: in the floating bar
+            // nothing takes you out of the app you are in, so files come in there by dropping or pasting.
+            if !model.floating {
+                Button { model.pickFiles() } label: {
+                    Image(systemName: "paperclip").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Temizle")
+                .help("Dosya seç")
+                .accessibilityLabel("Dosya seç")
             }
-            Button { model.pickFiles() } label: {
-                Image(systemName: "paperclip").font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
-                    .frame(width: 26, height: 26).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Dosya seç")
-            .accessibilityLabel("Dosya seç")
             if let onClose {
-                Button(action: onClose) {
+                // One X: it empties the bar if there is something in it, and closes the bar if not.
+                let filled = !model.text.isEmpty || model.adding
+                Button { if filled { model.clear() } else { onClose() } } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundStyle(.secondary)
                         .frame(width: 26, height: 26)
                         .background(Circle().fill(Color.white.opacity(0.1)))
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .help("Kapat (esc)")
-                .accessibilityLabel("Kapat")
+                .help(filled ? "Temizle (kapatmak için esc)" : "Kapat (esc)")
+                .accessibilityLabel(filled ? "Temizle" : "Kapat")
             }
         }
         .padding(.leading, 18)
