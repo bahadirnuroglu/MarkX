@@ -154,7 +154,7 @@ struct MenuPanel: View {
         case .image, .remoteImage: return "Görsel"
         case .files(let urls): return urls.count > 1 ? "\(urls.count) dosya" : (urls.first?.lastPathComponent ?? "Dosya")
         case .text(let text): return text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Metin"
-        case .collection(let pins, _): return "\(pins.count) görsel"
+        case .collection(let pins, _): return pins.contains { !$0.note.isEmpty } ? "\(pins.count) kayıt" : "\(pins.count) görsel"
         }
     }
 

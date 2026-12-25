@@ -464,7 +464,7 @@ private struct GlobeCardFace: View {
     private var face: some View {
         if item.thumbName != nil {
             Color(white: 0.16).overlay { if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() } }
-        } else if item.kind == .note {
+        } else if item.showsText {
             Color(white: 0.16).overlay(alignment: .topLeading) {
                 Text(item.note)
                     .font(.system(size: 13 * zoom))

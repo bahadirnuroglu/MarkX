@@ -28,6 +28,8 @@ Chrome, Dia, Arc, Brave ve Edge'de çalışır. En kolayı uygulamanın içinden
 
 Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **MarkX'e Kaydet**. Bir Pinterest panosunun ya da Cosmos koleksiyonunun tamamı için MarkX ikonuna sağ tık › **Bu sayfadaki tüm görselleri kaydet** (⌥⇧A).
 
+**X yer işaretleri:** [x.com/i/bookmarks](https://x.com/i/bookmarks) sayfasını aç ve MarkX ikonuna bas (**Dosya › Tarayıcı Yer İmlerini İçe Aktar…** içinde de var). Eklenti listeyi sonuna kadar kaydırıp gönderileri toplar; o sırada sekme açık kalmalı. Görselli gönderiler görselleriyle, yalnızca yazı olanlar metniyle gelir. Bir yer işareti klasörünü açıp aynısını yaparsan klasör adıyla gelir. Yeniden yaparsan yalnızca yeniler eklenir. Eklentiyi önceden kurduysan güncellemeden sonra `chrome://extensions` sayfasında yenile düğmesine bir kez bas.
+
 Herkese açık bir Pinterest panosu ya da profili için eklenti de gerekmez: linkini çubuğa yapıştır, Enter.
 
 ## Ayarlar (⌘,)

@@ -119,10 +119,13 @@ struct Item: Identifiable, Hashable {
         return kind.singular
     }
 
+    /// No picture but words: the card shows what was written (a note, a post saved from X).
+    var showsText: Bool { thumbName == nil && !note.isEmpty && (kind == .note || kind == .link) }
+
     /// Aspect ratio (w/h) used to lay the card out before/without a thumbnail.
     var layoutAspect: Double {
         if thumbName != nil, let aspect { return max(0.45, min(aspect, 2.6)) }
-        return kind == .note ? 1.25 : 1.6
+        return showsText ? 1.25 : 1.6
     }
 }
 
@@ -146,9 +149,12 @@ enum Capture {
 
 /// One image in a collection, with the page it links to.
 struct Pin {
-    var image: URL
+    /// None for a post that is only words (an X bookmark): it is kept as a link with its text.
+    var image: URL?
     var page: URL?
     var title: String?
+    /// What was written with it.
+    var note = ""
 }
 
 enum Keywords {

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "MarkX",
-  "version": "0.5.0",
-  "description": "Sayfayı, linki, görseli ya da bir sayfadaki tüm görselleri Mac'indeki MarkX'e kaydeder.",
+  "version": "0.6.0",
+  "description": "Sayfayı, linki, görseli, bir sayfadaki tüm görselleri ya da X yer işaretlerini Mac'indeki MarkX'e kaydeder.",
   "permissions": [
     "activeTab",
     "contextMenus",

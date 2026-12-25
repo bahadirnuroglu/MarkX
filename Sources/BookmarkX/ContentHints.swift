@@ -60,7 +60,7 @@ enum ContentHints {
             return unique(out)
         case .collection(let pins, let source):
             // The board or collection name is the best clue; the site comes with it.
-            let site = pins.first.flatMap { siteName($0.page ?? $0.image) }
+            let site = pins.first.flatMap { ($0.page ?? $0.image).flatMap(siteName) }
             return unique(words(in: source, limit: 3) + (site.map { [$0] } ?? []))
         case .text:
             return []

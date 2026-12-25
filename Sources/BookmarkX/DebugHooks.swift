@@ -49,6 +49,7 @@ enum DebugHooks {
             }
         }
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
+        if args.contains("--import-sheet") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { LibraryStore.shared.showImport = true } }
         if args.contains("--keywords") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { KeywordsWindow.show() } }
         // --selftest: exercise the library's rules that have no screen of their own, print the results, quit.
         if args.contains("--selftest") {
@@ -198,6 +199,17 @@ enum DebugHooks {
                 let found = Links.find(in: "bak: https://dribbble.com/shots/1 ve www.figma.com, bir de a@b.co")
                 check("links in a note are found, mail is not", found.map(\.host) == ["dribbble.com", "www.figma.com"])
                 check("short link text", Links.short(URL(string: "https://www.dribbble.com/shots/1")!) == "dribbble.com/shots/1")
+                // bookmarks from X: a post with a picture is a picture, one with only words is a link that shows them
+                let post = URL(string: "https://x.com/selftest/status/1")!, words = URL(string: "https://x.com/selftest/status/2")!
+                let posts = [Pin(image: URL(string: "http://127.0.0.1:9/x-selftest.jpg")!, page: post, title: "gorselli", note: "gorselli gonderi metni"),
+                             Pin(image: nil, page: words, title: "yazili", note: "yalnizca kelimeler")]
+                store.add(.collection(posts, source: "X"), keywords: ["xdeneme"])
+                let fromX = store.items.filter { $0.keywords == ["xdeneme"] }
+                check("posts come in, in their order", fromX.map(\.title) == ["gorselli", "yazili"])
+                check("the picture post keeps link and text", fromX.first?.kind == .image && fromX.first?.url == post.absoluteString && fromX.first?.note == "gorselli gonderi metni")
+                check("the words post is a link that shows its text", fromX.last?.kind == .link && fromX.last?.showsText == true)
+                store.add(.collection(posts, source: "X"), keywords: ["xdeneme"])
+                check("the same posts again add nothing", store.lastAddedIDs.isEmpty && store.lastKnownIDs.count == 2)
                 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
                 exit(failures == 0 ? 0 : 1)
             }

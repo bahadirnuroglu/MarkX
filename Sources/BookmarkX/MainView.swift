@@ -1154,7 +1154,7 @@ struct CardView: View {
                 .aspectRatio(item.layoutAspect, contentMode: .fit)
                 .overlay(ThumbImage(name: thumb))
                 .clipShape(RoundedRectangle(cornerRadius: Theme.radius - 6, style: .continuous))
-        } else if item.kind == .note {
+        } else if item.showsText {
             Text(item.note)
                 .font(.system(size: 15))
                 .lineLimit(10)

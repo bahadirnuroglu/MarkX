@@ -247,6 +247,7 @@ final class BarModel: ObservableObject {
         for folder in folderIDs { store.setFolder(folder, contains: true, for: ids) }
         let count = ids.count
         let bulk = pending.contains { if case .collection = $0.capture { return true }; return false }
+        let posts = pending.contains { if case .collection(let pins, _) = $0.capture { return pins.contains { !$0.note.isEmpty } }; return false }
         if failed > 0, count == 0 {
             // Nothing went in: say so instead of pretending it was there already, and keep what was queued.
             warning = failed == 1 ? "Kaydedilemedi. Klasörler kaydedilmez; dosyanın okunabildiğini kontrol et."
@@ -255,6 +256,7 @@ final class BarModel: ObservableObject {
             return
         }
         let message = count == 0 ? "Bunların hepsi sende zaten var"
+            : posts ? "\(count) kayıt eklendi, görseller arka planda iniyor"
             : bulk ? "\(count) görsel eklendi, arka planda iniyor"
             : count == 1
             ? (merged == 1 ? "Zaten vardı, kelimeler eklendi" : "Kaydedildi")
@@ -664,7 +666,7 @@ private struct PendingRow: View {
             AsyncImage(url: src) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
                 .frame(width: 44, height: 32).clipShape(shape)
         case .collection(let pins, _):
-            AsyncImage(url: pins.first?.image) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
+            AsyncImage(url: pins.lazy.compactMap(\.image).first) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
                 .frame(width: 44, height: 32).clipShape(shape)
         default:
             shape.fill(Color.white.opacity(0.1)).frame(width: 44, height: 32)
@@ -688,7 +690,7 @@ private struct PendingRow: View {
         case .remoteImage(_, _, let title): return title ?? "Görsel"
         case .files(let urls): return urls.count > 1 ? "\(urls.count) dosya" : urls[0].lastPathComponent
         case .text: return "Not"
-        case .collection(let pins, _): return "\(pins.count) görsel"
+        case .collection(let pins, _): return pins.contains { !$0.note.isEmpty } ? "\(pins.count) kayıt" : "\(pins.count) görsel"
         }
     }
 

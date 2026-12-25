@@ -490,19 +490,29 @@ final class LibraryStore: ObservableObject {
             var known = Dictionary(rows, uniquingKeysWith: { first, _ in first })
             var queue: [(String, URL)] = []
             try? db.exec("BEGIN")
-            for pin in pins {
-                if let existing = known[pin.image.absoluteString] {
+            let now = Date()
+            for (index, pin) in pins.enumerated() {
+                guard let source = pin.image ?? pin.page else { continue }
+                if let existing = known[source.absoluteString] ?? (pin.image == nil ? existingLink(source)?.id : nil) {
                     lastKnownIDs.append(existing)
                     continue
                 }
-                var item = Item.new(.image, title: pin.title ?? "", keywords: keywords)
-                item.url = (pin.page ?? pin.image).absoluteString
+                var item = Item.new(pin.image == nil ? .link : .image, title: pin.title ?? "", keywords: keywords)
+                item.url = (pin.page ?? source).absoluteString
+                item.note = pin.note
+                // Posts come newest first; saved a hair apart, they stay in that order here.
+                if !pin.note.isEmpty { item.createdAt = now.addingTimeInterval(-Double(index) / 1000) }
                 save(item, reload: false)
-                try? db.run("INSERT OR REPLACE INTO imported_sources(src, item_id) VALUES(?, ?)", [pin.image.absoluteString, item.id])
-                known[pin.image.absoluteString] = item.id
+                try? db.run("INSERT OR REPLACE INTO imported_sources(src, item_id) VALUES(?, ?)", [source.absoluteString, item.id])
+                known[source.absoluteString] = item.id
                 lastAddedIDs.append(item.id)
-                expectDownload(item.id, from: pin.image)
-                queue.append((item.id, pin.image))
+                if let image = pin.image {
+                    expectDownload(item.id, from: image)
+                    queue.append((item.id, image))
+                } else {
+                    // Its card shows the text. (Asked for a preview, X only answers with its sign-in page.)
+                    try? db.run("UPDATE items SET enriched = 1 WHERE id = ?", [item.id])
+                }
             }
             try? db.exec("COMMIT")
             reload()

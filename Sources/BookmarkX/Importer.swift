@@ -236,6 +236,19 @@ struct ImportView: View {
                 }
                 Button("Yer imi dosyası seç…", action: chooseFile)
                     .help("Safari, Firefox, Raindrop ya da Pocket'tan dışa aktardığın .html dosyası")
+                Divider().opacity(0.5)
+                // X has no export for bookmarks: the extension reads them in the browser, where you are signed in.
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("X yer işaretleri").font(.system(size: 13, weight: .medium))
+                        Text("Sayfa açılınca tarayıcıdaki MarkX ikonuna bas; gönderiler tek tek toplanır. Eklenti gerekir.")
+                            .font(.system(size: 11)).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Button("Eklentiyi Kur…") { ExtensionHelp.install() }
+                    Button("X'te Aç") { NSWorkspace.shared.open(URL(string: "https://x.com/i/bookmarks")!) }
+                }
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
