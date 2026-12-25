@@ -27,6 +27,7 @@ enum DebugHooks {
         }
         // --settings / --keywords: open that window, so it can be captured.
         if args.contains("--settings") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { ShortcutsWindow.show() } }
+        if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
         if args.contains("--keywords") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { KeywordsWindow.show() } }
         // --selftest: exercise the library's rules that have no screen of their own, print the results, quit.
         if args.contains("--selftest") {

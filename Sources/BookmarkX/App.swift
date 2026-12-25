@@ -58,6 +58,8 @@ struct BookmarkXApp: App {
                     .keyboardShortcut(",")
             }
             CommandGroup(replacing: .help) {
+                Button("MarkX Rehberi") { GuideWindow.show() }
+                    .keyboardShortcut("?")
                 Button("Tanıtımı İzle") {
                     AppActions.showLibrary(search: nil)
                     NotificationCenter.default.post(name: IntroView.show, object: nil)
