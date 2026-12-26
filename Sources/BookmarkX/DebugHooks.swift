@@ -51,6 +51,15 @@ enum DebugHooks {
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
         // --x-probe: the X window, printing what kind of page it is on (counts only).
         if args.contains("--x-probe") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { XBookmarks.shared.show() } }
+        // --x-take: open the X window and press its button as soon as it can be pressed.
+        if args.contains("--x-take") {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1))
+                XBookmarks.shared.show()
+                for _ in 0..<120 where !XBookmarks.shared.ready { try? await Task.sleep(for: .seconds(1)) }
+                XBookmarks.shared.collect()
+            }
+        }
         // --x-page <html>: the X window on a stand-in page, collecting by itself.
         if let path = value(after: "--x-page"), let html = try? String(contentsOfFile: path, encoding: .utf8) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
