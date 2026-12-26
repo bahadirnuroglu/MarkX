@@ -90,16 +90,13 @@ struct MainView: View {
                         .padding(.bottom, 26)
                 }
             }
-                // Opening an item: the library falls back behind the viewer. It is frosted by one pane
-                // laid over it (below) rather than by blurring the library itself, which had every card
-                // blurred again at a new strength on each frame of the way in and out.
-                .scaleEffect(selectedIndex == nil ? 1 : 0.94)
                 .allowsHitTesting(selectedIndex == nil)
                 .accessibilityHidden(selectedIndex != nil)
 
             if let index = selectedIndex {
-                // One dim layer for the whole visit, so stepping between items doesn't make it flicker.
-                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.5)).ignoresSafeArea().transition(.opacity)
+                // One dim layer for the whole visit, so stepping between items doesn't make it flicker. Plain, not
+                // glass: a window-sized blur is worked out again on every frame of the way in and out.
+                Color(white: 0.035).opacity(0.94).ignoresSafeArea().transition(.opacity)
                 DetailView(
                     item: store.items[index],
                     position: "\(index + 1) / \(store.items.count)",
@@ -366,18 +363,19 @@ struct MainView: View {
         }
     }
 
-    /// Where each card is, in columns: the grid's own masonry, or the globe's rows.
+    /// Where each card is, in columns: the grid's own masonry.
     private var cardColumns: [[Item.ID]] {
-        if globeMode {
-            let count = max(1, Int((Double(store.items.count) * 1.6).squareRoot().rounded(.up)))
-            var columns = Array(repeating: [Item.ID](), count: count)
-            for (index, item) in store.items.enumerated() { columns[index % count].append(item.id) }
-            return columns
-        }
-        return MasonryGrid.split(store.items, columns: shownColumns).map { $0.map(\.id) }
+        return CardWall.split(store.items, columns: shownColumns).map { $0.map(\.id) }
     }
 
     private func moveFocus(dx: Int, dy: Int) {
+        if globeMode {
+            // To the neighbour in that direction, as the cards lie.
+            let index = focusID.flatMap { id in store.items.firstIndex { $0.id == id } }
+            let next = index.map { GlobeView.neighbour(of: $0, dx: dx, dy: dy, count: store.items.count) ?? $0 } ?? 0
+            focusID = store.items.indices.contains(next) ? store.items[next].id : nil
+            return
+        }
         let columns = cardColumns
         guard let current = focusID,
               let column = columns.firstIndex(where: { $0.contains(current) }),
@@ -393,7 +391,7 @@ struct MainView: View {
             guard columns.indices.contains(next), !columns[next].isEmpty else { return }
             // the card at about the same height in the neighbouring column
             let share = columns[column].count > 1 ? Double(row) / Double(columns[column].count - 1) : 0
-            let target = globeMode ? min(row, columns[next].count - 1) : Int((share * Double(columns[next].count - 1)).rounded())
+            let target = Int((share * Double(columns[next].count - 1)).rounded())
             focusID = columns[next][target]
         }
     }
@@ -754,25 +752,9 @@ struct MainView: View {
                 .padding(.bottom, 70)
         } else {
             GeometryReader { geo in
-                ScrollViewReader { proxy in
-                ScrollView {
-                    let fitting = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(geo.size.width / 360)))
-                    MasonryGrid(items: store.items, version: store.itemsVersion, columns: gridColumns == 0 ? fitting : gridColumns, selection: selection, focus: focusID) { item in
-                        tap(item)
-                    }
-                    // Opening the viewer, hovering a bar, typing: none of that changes the grid, and
-                    // with this it is not worked out again for them.
-                    .equatable()
-                    .padding(.horizontal, 24)
-                    .padding(.top, 64)
-                    .padding(.bottom, 120)
-                }
-                // Keep the card the arrows are on in view.
-                .onChange(of: focusID) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
-                }
-                }
+                let fitting = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(geo.size.width / 360)))
+                CardWall(items: store.items, version: store.itemsVersion, columns: gridColumns == 0 ? fitting : gridColumns, selection: selection, focus: focusID) { tap($0) }
+                .ignoresSafeArea()
                 .onAppear { autoColumns = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(geo.size.width / 360))) }
                 .onChange(of: geo.size.width) { _, width in
                     autoColumns = min(Self.columnRange.upperBound, max(Self.columnRange.lowerBound, Int(width / 360)))
@@ -1041,186 +1023,9 @@ private struct EmptyState: View {
 
 // MARK: Grid
 
-extension MasonryGrid: Equatable {
-    nonisolated static func == (a: MasonryGrid, b: MasonryGrid) -> Bool {
-        a.version == b.version && a.columns == b.columns && a.selection == b.selection && a.focus == b.focus
-    }
-}
-
-struct MasonryGrid: View {
-    let items: [Item]
-    var version = 0
-    let columns: Int
-    var selection: Set<Item.ID> = []
-    var focus: Item.ID?
-    let onOpen: (Item) -> Void
-    private let spacing: CGFloat = 16
-
-    /// Always drops the next item into the currently shortest column.
-    static func split(_ items: [Item], columns: Int) -> [[Item]] {
-        let columns = max(1, columns)
-        var result = Array(repeating: [Item](), count: columns)
-        var heights = Array(repeating: 0.0, count: columns)
-        for item in items {
-            let target = heights.indices.min { heights[$0] < heights[$1] } ?? 0
-            result[target].append(item)
-            heights[target] += 1 / item.layoutAspect + 0.2
-        }
-        return result
-    }
-
-    var body: some View {
-        let split = Self.split(items, columns: columns)
-        HStack(alignment: .top, spacing: spacing) {
-            ForEach(0..<columns, id: \.self) { column in
-                LazyVStack(spacing: spacing) {
-                    ForEach(split[column]) { item in
-                        CardView(item: item, selected: selection.contains(item.id), focused: focus == item.id)
-                            .id(item.id)
-                            .onTapGesture { onOpen(item) }
-                            // Out to another app: the file itself, or the link.
-                            .onDrag { ItemActions.dragProvider(for: item) }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(item.displayTitle)
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityAction { onOpen(item) }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-}
-
-/// A card's picture: there at once if it was seen before, otherwise unpacked in the background and faded in.
-struct ThumbImage: View {
-    let name: String
-    @State private var image: CGImage?
-
-    var body: some View {
-        let shown = image ?? ThumbCache.shared.ready(named: name)
-        ZStack {
-            if let shown {
-                Image(decorative: shown, scale: 1).resizable().scaledToFill().transition(.opacity)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.easeOut(duration: 0.18), value: image == nil)
-        .task(id: name) {
-            guard ThumbCache.shared.ready(named: name) == nil else { return }
-            image = nil
-            image = await ThumbCache.shared.prepare(named: name)
-        }
-    }
-}
-
-struct CardView: View {
-    let item: Item
-    var selected = false
-    var focused = false
-    @State private var hover = false
-
-    private static let relative: RelativeDateTimeFormatter = {
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: "tr_TR")
-        formatter.unitsStyle = .short
-        return formatter
-    }()
-
-    var body: some View {
-        VStack(spacing: 0) {
-            face.padding([.top, .horizontal], 6)
-            footer
-        }
-        // A plain fill, not live glass: there are hundreds of these, and each pane of real glass is
-        // recomputed by the system on every frame of a scroll. Glass stays on the bars, where there are few.
-        .background(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous).fill(Color.white.opacity(0.075)))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.radius, style: .continuous)
-                .strokeBorder(Color.white.opacity(selected ? 1 : focused ? 0.85 : hover ? 0.35 : 0.09), lineWidth: selected ? 3 : focused ? 2 : 1)
-        )
-        .overlay(alignment: .topTrailing) { if selected { SelectedBadge().padding(14) } }
-        .overlay(alignment: .topLeading) { CardCorner(item: item, hover: hover).padding(14) }
-        .contentShape(RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-        .onHover { hover = $0 }
-        .animation(.easeOut(duration: 0.12), value: hover)
-        .contextMenu { ItemActions(item: item) }
-    }
-
-    @ViewBuilder
-    private var face: some View {
-        if let thumb = item.thumbName {
-            Color.white.opacity(0.06)
-                .aspectRatio(item.layoutAspect, contentMode: .fit)
-                .overlay(ThumbImage(name: thumb))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radius - 6, style: .continuous))
-        } else if item.showsText {
-            Text(item.note)
-                .font(.system(size: 15))
-                .lineLimit(10)
-                .lineSpacing(3)
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.white.opacity(0.07))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radius - 6, style: .continuous))
-        } else {
-            // No picture (yet): the site's name stands in for it, so the card is not a blank.
-            VStack(spacing: 8) {
-                Image(systemName: item.kind.symbol)
-                    .font(.system(size: item.host == nil ? 30 : 18, weight: .light))
-                    .foregroundStyle(.tertiary)
-                if let host = item.host {
-                    Text(host)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .padding(.horizontal, 12)
-                }
-            }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .aspectRatio(2.2, contentMode: .fit)
-                .background(Color.white.opacity(0.07))
-                .clipShape(RoundedRectangle(cornerRadius: Theme.radius - 6, style: .continuous))
-        }
-    }
-
-    private var footer: some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: item.kind.symbol)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.displayTitle)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(meta)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 14)
-    }
-
-    private var meta: String {
-        // Where it is from comes first: on a narrow card that is what is left when the line is cut.
-        var parts: [String] = []
-        if let host = item.host { parts.append(host) }
-        parts.append(RelativeTime.text(item.createdAt))
-        if !item.keywords.isEmpty, item.displayTitle == item.title { parts.append(Keywords.join(item.keywords)) }
-        return parts.joined(separator: " · ")
-    }
-}
-
 /// The corner of a card: a spinner while its picture is being made, and under the pointer a
 /// button that goes straight to the link (the page itself, or where a picture came from).
-private struct CardCorner: View {
+struct CardCorner: View {
     let item: Item
     let hover: Bool
     @ObservedObject private var covers = CoverActivity.shared

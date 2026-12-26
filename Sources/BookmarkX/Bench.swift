@@ -14,6 +14,12 @@ final class Bench: NSObject {
     private var step: (() -> Void)?
     private var ticks = 0
     private var late: [String] = []
+    /// How long a card stood empty before its picture came (ms), cards that left without one, and how much
+    /// of the globe was empty from frame to frame. Frames can be even while the screen is full of blanks.
+    nonisolated static let on = CommandLine.arguments.contains("--bench")
+    static var waits: [Double] = []
+    static var gone = 0
+    static var empties: [Double] = []
 
     /// When the process began, by the system's own account.
     static func processStart() -> Double {
@@ -92,6 +98,7 @@ final class Bench: NSObject {
         }
         gaps = []
         last = 0
+        Self.waits = []; Self.gone = 0; Self.empties = []
         link = window.screen?.displayLink(target: self, selector: #selector(tick(_:)))
         link?.add(to: .main, forMode: .common)
         DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "import" ? 25 : 8)) { self.finish(mode) }
@@ -118,6 +125,12 @@ final class Bench: NSObject {
         print(String(format: "bench %@: %d frames in %.1f s · ideal %.1f ms · median %.1f · p95 %.1f · worst %.0f ms · %d slow frames (%.0f%% of the time)",
                      mode, gaps.count, total, ideal * 1000, sorted[sorted.count / 2] * 1000, sorted[sorted.count * 95 / 100] * 1000,
                      (sorted.last ?? 0) * 1000, slow.count, slow.reduce(0, +) / total * 100))
+        let waits = Self.waits.sorted()
+        if !waits.isEmpty {
+            print(String(format: "bench pictures: %d · at once %.0f%% · median %.0f ms · p95 %.0f · worst %.0f · left empty %d", waits.count,
+                         Double(waits.filter { $0 < 1 }.count) / Double(waits.count) * 100, waits[waits.count / 2], waits[waits.count * 95 / 100], waits.last ?? 0, Self.gone))
+        }
+        if !Self.empties.isEmpty { print(String(format: "bench globe empty: %.1f%% of the cards on average · worst %.0f%%", Self.empties.reduce(0, +) / Double(Self.empties.count) * 100, (Self.empties.max() ?? 0) * 100)) }
         if mode == "detail" { print("bench late frames (tick in the cycle:ms; opens at 20, closes at 80):", late.joined(separator: " ")) }
         exit(0)
     }

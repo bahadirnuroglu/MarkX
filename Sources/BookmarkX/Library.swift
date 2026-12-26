@@ -130,6 +130,7 @@ final class LibraryStore: ObservableObject {
         if let folderFilter { chosen = chosen.filter { $0.folderIDs.contains(folderFilter) } }
         itemsVersion &+= 1
         items = chosen
+        ThumbCache.shared.warm(chosen.prefix(2000).compactMap(\.thumbName))
     }
 
     /// Something in the library changed: read it again, then choose and count.
@@ -1283,45 +1284,121 @@ final class ThumbCache: @unchecked Sendable {
     // (An NSImage from a file is only unpacked when first drawn, on the main thread, in the middle of a scroll.)
     private let ready: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 160 * 1024 * 1024
+        cache.totalCostLimit = 120 * 1024 * 1024
         return cache
     }()
-    private let work = DispatchQueue(label: "markx.thumbs", qos: .userInitiated, attributes: .concurrent)
-    private let gate = DispatchSemaphore(value: 4)
     static let cardPixels = 640
 
+    /// A tiny version of a card's picture, a few kilobytes: kept for far more cards than the real ones, and
+    /// shown until the real one is unpacked. A card is soft for a moment, never empty.
+    static let glimpsePixels = 96
+    private let glimpses: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
+
+    /// The unpacking to be done. The newest request goes first (it is what is on screen now), and one
+    /// nobody waits for any more is dropped: in a fast scroll most cards are gone before their turn.
+    private final class Job {
+        let key: String, name: String, pixels: Int
+        var waiting: [UUID: CheckedContinuation<CGImage?, Never>] = [:]
+        init(key: String, name: String, pixels: Int) { (self.key, self.name, self.pixels) = (key, name, pixels) }
+    }
+    private let lock = NSLock()
+    private var stack: [Job] = []
+    private var jobs: [String: Job] = [:]
+    /// Glimpses to make when nothing else is asked for.
+    private var idle: [String] = []
+    private var running = 0
+    private static let workers = max(3, min(6, ProcessInfo.processInfo.activeProcessorCount - 2))
+
     func ready(named name: String, pixels: Int = ThumbCache.cardPixels) -> CGImage? { ready.object(forKey: "\(name)@\(pixels)" as NSString) }
+    func glimpse(named name: String) -> CGImage? { glimpses.object(forKey: name as NSString) }
 
     func prepare(named name: String, pixels: Int = ThumbCache.cardPixels) async -> CGImage? {
         if let hit = ready(named: name, pixels: pixels) { return hit }
-        guard let dir else { return nil }
-        let url = dir.appending(path: name)
-        return await withCheckedContinuation { done in
-            work.async { [self] in
-                gate.wait()
-                defer { gate.signal() }
-                if let hit = ready(named: name, pixels: pixels) { done.resume(returning: hit); return }
-                let options: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceShouldCacheImmediately: true,
-                    kCGImageSourceThumbnailMaxPixelSize: pixels,
-                ]
-                guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                    done.resume(returning: nil)
-                    return
+        let me = UUID(), key = "\(name)@\(pixels)"
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { done in
+                lock.lock()
+                if Task.isCancelled { lock.unlock(); done.resume(returning: nil); return }
+                if let job = jobs[key] {
+                    job.waiting[me] = done
+                    // Asked for again: back to the front.
+                    if let at = stack.lastIndex(where: { $0 === job }) { stack.append(stack.remove(at: at)) }
+                } else {
+                    let job = Job(key: key, name: name, pixels: pixels)
+                    job.waiting[me] = done
+                    jobs[key] = job
+                    stack.append(job)
                 }
-                ready.setObject(image, forKey: "\(name)@\(pixels)" as NSString, cost: image.bytesPerRow * image.height)
-                done.resume(returning: image)
+                lock.unlock()
+                feed()
             }
+        } onCancel: {
+            lock.lock()
+            let mine = jobs[key]?.waiting.removeValue(forKey: me)
+            if let job = jobs[key], job.waiting.isEmpty, let at = stack.lastIndex(where: { $0 === job }) {
+                stack.remove(at: at)
+                jobs[key] = nil
+            }
+            lock.unlock()
+            mine?.resume(returning: nil)
         }
+    }
+
+    /// Makes glimpses for these when there is nothing better to do, the first ones first.
+    func warm(_ names: [String]) {
+        lock.lock()
+        idle = names.reversed()
+        lock.unlock()
+        for _ in 0..<Self.workers { feed() }
+    }
+
+    private func feed() {
+        lock.lock()
+        // Glimpses never take the last workers: what is on screen always finds one free.
+        let glimpse = stack.isEmpty
+        guard running < (glimpse ? 2 : Self.workers), !(glimpse && idle.isEmpty) else { lock.unlock(); return }
+        running += 1
+        let job = glimpse ? nil : stack.removeLast()
+        let name = glimpse ? idle.removeLast() : nil
+        lock.unlock()
+        DispatchQueue.global(qos: glimpse ? .utility : .userInitiated).async { [self] in
+            var made: CGImage?
+            if let job {
+                made = unpack(job.name, pixels: job.pixels)
+                if let made { ready.setObject(made, forKey: job.key as NSString, cost: made.bytesPerRow * made.height) }
+            } else if let name, self.glimpse(named: name) == nil, let small = unpack(name, pixels: Self.glimpsePixels) {
+                glimpses.setObject(small, forKey: name as NSString, cost: small.bytesPerRow * small.height)
+            }
+            lock.lock()
+            running -= 1
+            let waiting = job.map { Array($0.waiting.values) } ?? []
+            if let job { job.waiting = [:]; jobs[job.key] = nil }
+            lock.unlock()
+            waiting.forEach { $0.resume(returning: made) }
+            feed()
+        }
+    }
+
+    private func unpack(_ name: String, pixels: Int) -> CGImage? {
+        guard let dir, let source = CGImageSourceCreateWithURL(dir.appending(path: name) as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: pixels,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
     /// A thumbnail was made again (new picture for the same item).
     func forget(_ name: String) {
         for pixels in [128, 320, 640, 1000] { ready.removeObject(forKey: "\(name)@\(pixels)" as NSString) }
         cache.removeObject(forKey: name as NSString)
+        glimpses.removeObject(forKey: name as NSString)
     }
 
     func image(named name: String?) -> NSImage? {

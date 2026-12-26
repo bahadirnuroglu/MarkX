@@ -173,6 +173,20 @@ struct GlobeView: View {
         }
     }
 
+    private static var walked: (count: Int, layout: Layout)?
+
+    /// The card next to `index` in a direction, for the arrow keys.
+    static func neighbour(of index: Int, dx: Int, dy: Int, count: Int) -> Int? {
+        if walked?.count != count { walked = (count, Layout.make(count: count, cellWidth: 360, cellHeight: 277)) }
+        guard let cells = walked?.layout.cells, cells.indices.contains(index) else { return nil }
+        let here = cells[index]
+        let near = cells.indices.filter { i in
+            let x = cells[i].x - here.x, y = cells[i].y - here.y
+            return dx != 0 ? abs(y) < 1 && x * Double(dx) > 1 : abs(y - Double(dy) * 277) < 1
+        }
+        return near.min { hypot(cells[$0].x - here.x, cells[$0].y - here.y) < hypot(cells[$1].x - here.x, cells[$1].y - here.y) }
+    }
+
     /// The layout is worked out once for a library of a size, not on every frame of a turn.
     private final class LayoutCache {
         var key = ""
@@ -218,7 +232,7 @@ struct GlobeView: View {
             let _ = motion.enabled = enabled
             let _ = motion.center = CGPoint(x: geo.frame(in: .global).midX, y: geo.frame(in: .global).midY)
             let _ = motion.dome = m.radius
-            let places = placements(m)
+            let places = placements(m, in: geo.size)
             let cardSize = CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
             ZStack {
                 // The ball itself is not drawn: only the cards are, and their curve is what shows its shape.
@@ -317,10 +331,13 @@ struct GlobeView: View {
         var id: Item.ID { item.id }
     }
 
-    private func placements(_ m: Metrics) -> [Placement] {
+    private func placements(_ m: Metrics, in size: CGSize) -> [Placement] {
         let cells = m.layout.cells
         var result: [Placement] = []
-        for (index, item) in items.enumerated() where index < cells.count {
+        // Only what the window shows, and half a card around it: that much is ready before it slides in.
+        let edgeX = size.width / 2 + m.cardWidth * m.zoom, edgeY = size.height / 2 + m.cardHeight * m.zoom
+        // Positions first; an item is only touched once its card is known to show.
+        for index in 0..<min(items.count, cells.count) {
             // How far along the dome from its top, and which way.
             let u = (cells[index].x + pan.width) * m.zoom, v = (cells[index].y + pan.height) * m.zoom
             let along = (u * u + v * v).squareRoot()
@@ -329,8 +346,9 @@ struct GlobeView: View {
             guard turn < 1.35 else { continue }
             let dirX = along < 1e-6 ? 0 : u / along, dirY = along < 1e-6 ? 0 : v / along
             let out = m.radius * sin(turn)
+            guard abs(out * dirX) < edgeX, abs(out * dirY) < edgeY else { continue }
             result.append(Placement(
-                item: item,
+                item: items[index],
                 x: out * dirX,
                 y: out * dirY,
                 scale: 1,
@@ -520,7 +538,7 @@ private final class GlobeCardStore {
     static let shared = GlobeCardStore()
     private let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 260 * 1024 * 1024
+        cache.totalCostLimit = 150 * 1024 * 1024
         return cache
     }()
 
@@ -538,18 +556,107 @@ private final class GlobeCardStore {
 
     func picture(_ key: String) -> CGImage? { cache.object(forKey: key as NSString) }
 
-    /// Draws the card as it would appear at `step`. On the main thread, a few milliseconds each: callers ration it.
-    func draw(_ item: Item, key: String, step: Int, aspect: Double, selected: Bool, focused: Bool, image: CGImage?, scale: Double) -> CGImage? {
-        let pixelWidth = Self.width(ofStep: step)
-        let width = pixelWidth / scale
-        let zoom = width / GlobeLayerView.baseCardWidth
-        let renderer = ImageRenderer(content: GlobeCardFace(item: item, size: CGSize(width: width, height: width * aspect), zoom: zoom,
-                                                            selected: selected, focused: focused, image: image))
-        renderer.scale = scale
-        renderer.isOpaque = false
-        guard let picture = renderer.cgImage else { return nil }
-        cache.setObject(picture, forKey: key as NSString, cost: picture.bytesPerRow * picture.height)
-        return picture
+    func keep(_ picture: CGImage, key: String) { cache.setObject(picture, forKey: key as NSString, cost: picture.bytesPerRow * picture.height) }
+}
+
+/// Everything needed to draw a card away from the main thread.
+private struct GlobeInk: Sendable {
+    let title: String, when: String, kind: String, symbol: String
+    let note: String?, host: String?
+    let pixelWidth: Double, aspect: Double, scale: Double
+    let selected: Bool, focused: Bool
+    /// Points on the card per point at zoom 1.
+    let zoom: Double
+
+    @MainActor
+    init(_ item: Item, step: Int, aspect: Double, selected: Bool, focused: Bool, scale: Double) {
+        title = item.displayTitle
+        when = RelativeTime.text(item.createdAt)
+        kind = item.kind.singular
+        symbol = item.kind.symbol
+        note = item.showsText ? String(item.note.prefix(400)) : nil
+        host = item.thumbName == nil ? item.host : nil
+        pixelWidth = GlobeCardStore.width(ofStep: step)
+        (self.aspect, self.scale, self.selected, self.focused) = (aspect, scale, selected, focused)
+        zoom = pixelWidth / scale / GlobeLayerView.baseCardWidth
+    }
+
+    /// The same card as `GlobeCardFace`, in plain drawing: a fraction of the time, and on any thread.
+    func draw(_ image: CGImage?) -> CGImage? {
+        let w = Int(pixelWidth.rounded()), h = Int((pixelWidth * aspect).rounded())
+        guard w > 0, h > 0, let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                    bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
+        context.scaleBy(x: scale, y: scale)
+        let size = CGSize(width: Double(w) / scale, height: Double(h) / scale), all = CGRect(origin: .zero, size: size)
+        let edge = CGPath(roundedRect: all, cornerWidth: min(28 * zoom, size.height / 2), cornerHeight: min(28 * zoom, size.height / 2), transform: nil)
+        context.saveGState()
+        context.addPath(edge)
+        context.clip()
+        context.setFillColor(CGColor(gray: 0.16, alpha: 1))
+        context.fill(all)
+        if let image {
+            let fill = max(size.width / Double(image.width), size.height / Double(image.height))
+            let shown = CGSize(width: Double(image.width) * fill, height: Double(image.height) * fill)
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: (size.width - shown.width) / 2, y: (size.height - shown.height) / 2, width: shown.width, height: shown.height))
+        }
+        if let shade = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!, colors: [CGColor(gray: 0, alpha: 0), CGColor(gray: 0, alpha: 0.72)] as CFArray, locations: [0, 1]) {
+            context.drawLinearGradient(shade, start: CGPoint(x: 0, y: size.height / 2), end: .zero, options: [])
+        }
+        context.translateBy(x: 0, y: size.height)
+        context.scaleBy(x: 1, y: -1)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        // Below this the words are too small to be seen, let alone read.
+        if zoom > 0.12 { words(size) }
+        NSGraphicsContext.restoreGraphicsState()
+        context.restoreGState()
+        let line = selected ? 3 : focused ? 2.5 : max(0.5, zoom)
+        context.addPath(CGPath(roundedRect: all.insetBy(dx: line / 2, dy: line / 2), cornerWidth: max(1, min(28 * zoom, size.height / 2) - line / 2), cornerHeight: max(1, min(28 * zoom, size.height / 2) - line / 2), transform: nil))
+        context.setStrokeColor(CGColor(gray: 1, alpha: selected ? 1 : focused ? 0.9 : 0.14))
+        context.setLineWidth(line)
+        context.strokePath()
+        return context.makeImage()
+    }
+
+    private func text(_ string: String, _ points: Double, _ weight: NSFont.Weight, _ alpha: Double, in box: CGRect, centred: Bool = false, lines: Int = 1) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
+        style.alignment = centred ? .center : .left
+        NSAttributedString(string: string, attributes: [.font: NSFont.systemFont(ofSize: points * zoom, weight: weight), .foregroundColor: NSColor(white: 1, alpha: alpha), .paragraphStyle: style])
+            .draw(with: box, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+
+    private func glyph(_ points: Double, _ weight: NSFont.Weight, _ alpha: Double, at centre: CGPoint, name: String? = nil, black: Bool = false) -> Double {
+        let look = NSImage.SymbolConfiguration(pointSize: points * zoom, weight: weight).applying(.init(paletteColors: [NSColor(white: black ? 0 : 1, alpha: alpha)]))
+        guard let image = NSImage(systemSymbolName: name ?? symbol, accessibilityDescription: nil)?.withSymbolConfiguration(look) else { return 0 }
+        image.draw(in: CGRect(x: centre.x - image.size.width / 2, y: centre.y - image.size.height / 2, width: image.size.width, height: image.size.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        return image.size.width
+    }
+
+    private func words(_ size: CGSize) {
+        let z = zoom, pad = 14 * z
+        if let note {
+            text(note, 13, .regular, 0.85, in: CGRect(x: pad, y: 46 * z, width: size.width - 2 * pad, height: 5 * 16 * z), lines: 5)
+        } else if let host {
+            _ = glyph(18, .light, 0.28, at: CGPoint(x: size.width / 2, y: size.height / 2 - 15 * z))
+            text(host, 17, .semibold, 0.6, in: CGRect(x: pad, y: size.height / 2 + 1 * z, width: size.width - 2 * pad, height: 22 * z), centred: true)
+        }
+        let label = NSAttributedString(string: kind, attributes: [.font: NSFont.systemFont(ofSize: 11 * z, weight: .semibold)]).size().width
+        let pill = CGRect(x: pad, y: pad, width: label + 34 * z, height: 22 * z)
+        NSColor(white: 0, alpha: 0.42).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+        _ = glyph(10, .semibold, 1, at: CGPoint(x: pill.minX + 15 * z, y: pill.midY))
+        text(kind, 11, .semibold, 1, in: CGRect(x: pill.minX + 25 * z, y: pill.midY - 7 * z, width: label + 4, height: 15 * z))
+        text(when, 11, .medium, 0.7, in: CGRect(x: pad, y: size.height - pad - 13.5 * z, width: size.width - 2 * pad, height: 15 * z))
+        text(title, 14, .semibold, 1, in: CGRect(x: pad, y: size.height - pad - 33.5 * z, width: size.width - 2 * pad, height: 19 * z))
+        if selected {
+            let r = 24 * max(0.6, z), box = CGRect(x: size.width - 12 * z - r, y: 12 * z, width: r, height: r)
+            NSColor.white.setFill()
+            NSBezierPath(ovalIn: box).fill()
+            _ = glyph(11 * max(0.6, z) / z, .heavy, 1, at: CGPoint(x: box.midX, y: box.midY), name: "checkmark", black: true)
+        }
     }
 }
 
@@ -590,7 +697,6 @@ final class GlobeLayerView: NSView {
     private var cards: [Item.ID: Card] = [:]
     private var queue: [Item.ID] = []
     private var loading: Set<String> = []
-    private var draining = false
     /// Thumbnails that could not be read: their cards are drawn without a picture, once.
     private var unreadable: Set<String> = []
     private var lastZoom = 0.0
@@ -702,12 +808,15 @@ final class GlobeLayerView: NSView {
             }
             if card.key != wanted {
                 if let ready = GlobeCardStore.shared.picture(wanted) {
+                    card.layer.contentsGravity = .resize
                     card.layer.contents = ready
                     card.layer.backgroundColor = nil
                     card.key = wanted
                 } else if !zooming || card.key.isEmpty {
                     request(id)
                 }
+                // Until the card is drawn, its picture alone: the tiny one if that is all there is yet.
+                if card.key.isEmpty, card.layer.contents == nil, let name = place.item.thumbName { standIn(card, name: name) }
             }
             let layer = card.layer
             layer.bounds = CGRect(origin: .zero, size: cardSize)
@@ -723,6 +832,10 @@ final class GlobeLayerView: NSView {
             t = CATransform3DConcat(t, CATransform3DMakeScale(place.scale, place.scale, 1))
             layer.transform = t
         }
+        if Bench.on {
+            let near = places.filter { abs($0.x) < bounds.width / 2 && abs($0.y) < bounds.height / 2 }
+            if !near.isEmpty { Bench.empties.append(Double(near.filter { cards[$0.item.id]?.layer.contents == nil }.count) / Double(near.count)) }
+        }
         if cards.count != seen.count {
             for (id, card) in cards where !seen.contains(id) {
                 card.layer.removeFromSuperlayer()
@@ -730,6 +843,14 @@ final class GlobeLayerView: NSView {
             }
         }
         CATransaction.commit()
+    }
+
+    /// The bare picture in the card's place. Costs nothing to put up, so it never waits its turn.
+    private func standIn(_ card: Card, name: String) {
+        let pixels = GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step))
+        guard let image = ThumbCache.shared.ready(named: name, pixels: pixels) ?? ThumbCache.shared.glimpse(named: name) else { return }
+        card.layer.contentsGravity = .resizeAspectFill
+        card.layer.contents = image
     }
 
     private func request(_ id: Item.ID) {
@@ -741,7 +862,14 @@ final class GlobeLayerView: NSView {
             let pixels = GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step))
             Task { @MainActor [weak self] in
                 if await ThumbCache.shared.prepare(named: name, pixels: pixels) == nil { self?.unreadable.insert(name) }
-                self?.enqueue(id)
+                guard let self else { return }
+                if let card = self.cards[id], card.key.isEmpty {
+                    CATransaction.begin()
+                    CATransaction.setDisableActions(true)
+                    self.standIn(card, name: name)
+                    CATransaction.commit()
+                }
+                self.enqueue(id)
             }
         } else {
             enqueue(id)
@@ -753,47 +881,61 @@ final class GlobeLayerView: NSView {
         drain()
     }
 
-    /// Draws waiting cards a few at a time, so a screenful arriving at once never holds up a frame.
+    /// Cards being drawn right now, away from the main thread.
+    private var drawing = 0
+
+    /// Hands waiting cards out to be drawn, a few at a time and the latest asked for first.
     private func drain() {
-        guard !draining, !queue.isEmpty else { return }
-        draining = true
-        DispatchQueue.main.async { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.draining = false
-                let start = CACurrentMediaTime()
-                let scale = self.window?.backingScaleFactor ?? 2
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                while !self.queue.isEmpty, CACurrentMediaTime() - start < 0.004 {
-                    let id = self.queue.removeFirst()
-                    guard let card = self.cards[id] else { continue }
-                    let wanted = card.wanted
-                    self.loading.remove(wanted)
-                    guard card.key != wanted else { continue }
-                    let image = card.item.thumbName.flatMap {
-                        ThumbCache.shared.ready(named: $0, pixels: GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step)))
-                    }
-                    // The card changed size while its picture was being read (a zoom, the window settling):
-                    // the picture for the new size is asked for, instead of drawing the card without one.
-                    if image == nil, let name = card.item.thumbName, !self.unreadable.contains(name),
-                       GlobeCardStore.shared.picture(wanted) == nil {
-                        self.request(id)
-                        continue
-                    }
-                    let picture = GlobeCardStore.shared.picture(wanted)
-                        ?? GlobeCardStore.shared.draw(card.item, key: wanted, step: card.step, aspect: self.aspect,
-                                                      selected: card.selected, focused: card.focused, image: image, scale: scale)
-                    if let picture {
-                        card.layer.contents = picture
-                        card.layer.backgroundColor = nil
-                        card.layer.cornerRadius = 0
-                        card.key = wanted
+        let scale = window?.backingScaleFactor ?? 2
+        while drawing < 4, let id = queue.popLast() {
+            guard let card = cards[id] else { continue }
+            let wanted = card.wanted
+            loading.remove(wanted)
+            guard card.key != wanted else { continue }
+            if let ready = GlobeCardStore.shared.picture(wanted) { put(ready, on: card, key: wanted); continue }
+            let image = card.item.thumbName.flatMap {
+                ThumbCache.shared.ready(named: $0, pixels: GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step)))
+            }
+            // The card changed size while its picture was being read (a zoom, the window settling):
+            // the picture for the new size is asked for, instead of drawing the card without one.
+            if image == nil, let name = card.item.thumbName, !unreadable.contains(name) {
+                request(id)
+                continue
+            }
+            let ink = GlobeInk(card.item, step: card.step, aspect: aspect, selected: card.selected, focused: card.focused, scale: scale)
+            drawing += 1
+            DispatchQueue.global(qos: .userInitiated).async {
+                let picture = ink.draw(image)
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.drawing -= 1
+                        if let picture {
+                            GlobeCardStore.shared.keep(picture, key: wanted)
+                            if let card = self.cards[id], card.wanted == wanted, card.key != wanted { self.put(picture, on: card, key: wanted) }
+                        }
+                        self.drain()
                     }
                 }
-                CATransaction.commit()
-                self.drain()
             }
         }
+    }
+
+    private func put(_ picture: CGImage, on card: Card, key: String) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // From the bare picture to the finished card without a jump.
+        if card.key.isEmpty, card.layer.contents != nil {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.16
+            card.layer.add(fade, forKey: "contents")
+        }
+        card.layer.contentsGravity = .resize
+        card.layer.contents = picture
+        card.layer.backgroundColor = nil
+        card.layer.cornerRadius = 0
+        card.key = key
+        CATransaction.commit()
     }
 }

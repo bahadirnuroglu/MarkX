@@ -61,7 +61,7 @@ struct DetailView: View {
                             Label("Bırak, önizleme bu olsun", systemImage: "photo.badge.plus")
                                 .font(.system(size: 14, weight: .semibold))
                                 .padding(.horizontal, 18).frame(height: 44)
-                                .glass(in: Capsule())
+                                .pane(in: Capsule())
                                 .transition(.opacity.combined(with: .scale(scale: 0.92)))
                         }
                     }
@@ -101,7 +101,7 @@ struct DetailView: View {
             }
             .padding(.horizontal, 14)
             .frame(height: 38)
-            .glass(in: Capsule())
+            .pane(in: Capsule())
 
             Spacer()
 
@@ -131,7 +131,7 @@ struct DetailView: View {
             }
             .padding(.horizontal, 4)
             .frame(height: 38)
-            .glass(in: Capsule())
+            .pane(in: Capsule())
         }
         .padding(.horizontal, 24)
         .padding(.top, 6)
@@ -174,7 +174,7 @@ struct DetailView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(28)
                 .frame(maxWidth: 700)
-                .glass(in: frameShape)
+                .pane(in: frameShape)
                 .help("Notu burada düzenleyebilirsin; kapatınca kaydedilir.")
         case .link, .file:
             thumbOrIcon
@@ -186,7 +186,7 @@ struct DetailView: View {
         content
             .clipShape(innerShape)
             .padding(12)
-            .glass(in: frameShape)
+            .pane(in: frameShape)
             .shadow(color: .black.opacity(0.5), radius: 30, y: 16)
     }
 
@@ -199,7 +199,7 @@ struct DetailView: View {
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(.tertiary)
                 .frame(width: 260, height: 180)
-                .glass(in: frameShape)
+                .pane(in: frameShape)
         }
     }
 
@@ -393,7 +393,7 @@ struct DetailView: View {
             .padding(20)
         }
         .scrollIndicators(.never)
-        .glass(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        .pane(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
     }
 
     /// What a link shows. Sites often give every page the same banner; this is where that is put right.
@@ -792,7 +792,7 @@ private struct ActionButton: View {
 private struct GlassIf: ViewModifier {
     let active: Bool
     func body(content: Content) -> some View {
-        if active { content.glass(in: Capsule(), interactive: true) } else { content }
+        if active { content.pane(in: Capsule()) } else { content }
     }
 }
 
@@ -846,7 +846,7 @@ struct GlassIconButton: View {
                 .font(.system(size: size * 0.38, weight: .semibold))
                 .frame(width: size, height: size)
                 .contentShape(Circle())
-                .glass(in: Circle(), interactive: true)
+                .pane(in: Circle())
         }
         .buttonStyle(.plain)
         .help(help)
@@ -868,7 +868,7 @@ struct GlassTextButton: View {
             .padding(.horizontal, 18)
             .frame(height: 38)
             .contentShape(Capsule())
-            .glass(in: Capsule(), interactive: true)
+            .pane(in: Capsule())
         }
         .buttonStyle(.plain)
     }
@@ -901,5 +901,13 @@ enum FullImageCache {
         let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
         cache.setObject(image, forKey: url as NSURL)
         return image
+    }
+}
+
+private extension View {
+    /// The viewer's surfaces. Behind them is plain dark, so glass would have nothing to show, and putting up
+    /// half a dozen panes of it at once is what held up the viewer's first frame.
+    func pane<S: InsettableShape>(in shape: S) -> some View {
+        background(shape.fill(Color(white: 0.135))).overlay(shape.strokeBorder(Color.white.opacity(0.08)).allowsHitTesting(false))
     }
 }

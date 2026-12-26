@@ -43,17 +43,6 @@ enum Importer {
             let bookmarks = files.filter { fm.fileExists(atPath: $0.path) }.flatMap(parseChromium)
             if !bookmarks.isEmpty { sources.append(ImportSource(id: name, name: name, bookmarks: bookmarks)) }
         }
-
-        let safari = fm.homeDirectoryForCurrentUser.appending(path: "Library/Safari/Bookmarks.plist")
-        if fm.fileExists(atPath: safari.path) || fm.fileExists(atPath: safari.deletingLastPathComponent().path) {
-            if let bookmarks = parseSafari(safari) {
-                if !bookmarks.isEmpty { sources.append(ImportSource(id: "Safari", name: "Safari", bookmarks: bookmarks)) }
-            } else {
-                sources.append(ImportSource(
-                    id: "Safari", name: "Safari", bookmarks: [],
-                    problem: "macOS, Safari yer imlerini doğrudan okutmuyor. Safari'de Dosya › Dışa Aktar › Yer İmleri'ni seç, çıkan dosyayı aşağıdan ver."))
-            }
-        }
         return sources
     }
 
@@ -92,31 +81,7 @@ enum Importer {
         return out
     }
 
-    // MARK: Safari
-
-    static func parseSafari(_ file: URL) -> [ImportedBookmark]? {
-        guard let data = try? Data(contentsOf: file),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return nil }
-        let rootNames: Set<String> = ["BookmarksBar", "BookmarksMenu", "com.apple.ReadingList"]
-        var out: [ImportedBookmark] = []
-
-        func walk(_ node: [String: Any], _ folders: [String]) {
-            if let urlString = node["URLString"] as? String {
-                guard let url = webURL(urlString) else { return }
-                let title = (node["URIDictionary"] as? [String: Any])?["title"] as? String ?? ""
-                out.append(ImportedBookmark(url: url, title: title, folders: folders))
-            } else if let children = node["Children"] as? [[String: Any]] {
-                let name = node["Title"] as? String ?? ""
-                let next = name.isEmpty || rootNames.contains(name) ? folders : folders + [name]
-                for child in children { walk(child, next) }
-            }
-        }
-        walk(plist, [])
-        return out
-    }
-
-    // MARK: Bookmark export files (Safari, Firefox, Raindrop, Pocket…)
+    // MARK: Bookmark export files (Firefox, Raindrop, Pocket…)
 
     static func parseHTML(_ file: URL) -> [ImportedBookmark] {
         guard let data = try? Data(contentsOf: file) else { return [] }
@@ -235,7 +200,7 @@ struct ImportView: View {
                     }
                 }
                 Button("Yer imi dosyası seç…", action: chooseFile)
-                    .help("Safari, Firefox, Raindrop ya da Pocket'tan dışa aktardığın .html dosyası")
+                    .help("Firefox, Raindrop ya da Pocket'tan dışa aktardığın .html dosyası")
                 Divider().opacity(0.5)
                 // X has no export for bookmarks: they are read from its own page, in a window of ours.
                 HStack(alignment: .top, spacing: 10) {
