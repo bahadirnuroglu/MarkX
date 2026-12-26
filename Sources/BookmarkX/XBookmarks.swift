@@ -11,7 +11,8 @@ final class XBookmarks: NSObject, ObservableObject {
 
     enum Stage: Equatable { case browsing, collecting(Int, waiting: Bool), empty }
     @Published private(set) var stage = Stage.browsing
-    /// The page showing is the bookmarks (or one of their folders).
+    /// The page showing has bookmarked posts on it. Judged by the posts, not by the address: X has
+    /// moved this page before (its bookmarks now sit in a tab of "History").
     @Published private(set) var onBookmarks = false
     /// X can take half a minute to draw anything; until then the window says so.
     @Published private(set) var blank = true
@@ -79,14 +80,31 @@ final class XBookmarks: NSObject, ObservableObject {
                 let cookies = await web.configuration.websiteDataStore.httpCookieStore.allCookies()
                 let session = standIn || cookies.contains { $0.name == "auth_token" && $0.domain.hasSuffix("x.com") }
                 if session != self.signedIn { self.signedIn = session }
-                let drawn = try? await web.evaluateJavaScript("(document.body?.innerText || '').trim().length > 0") as? Bool
-                let nothing = drawn != true
+                let seen = try? await web.evaluateJavaScript(Self.look) as? [String: Any]
+                let nothing = seen?["drawn"] as? Bool != true
+                let marked = (seen?["marked"] as? Int ?? 0) > 0
+                    || (web.url?.path.hasPrefix("/i/bookmarks") == true && (seen?["posts"] as? Int ?? 0) > 0)
+                if marked != self.onBookmarks { self.onBookmarks = marked }
+                if CommandLine.arguments.contains("--x-probe") {
+                    if self.ready, self.stage == .browsing { self.collect(); DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.stop() } }
+                    print("probe", web.url?.path ?? "-", seen ?? [:], "session", session)
+                    fflush(stdout)
+                }
                 empty = nothing ? empty + 1 : 0
                 if nothing != self.blank { self.blank = nothing }
                 if (empty > 40) != self.slow { self.slow = empty > 40 }
             }
         }
     }
+
+    /// What is on the page, in numbers. A post's bookmark button is the last of its on/off buttons
+    /// (after repost and like); that holds in every language, and X's own labels for it have come and gone.
+    private static let look = """
+    ({ drawn: (document.body?.innerText || '').trim().length > 0,
+       posts: document.querySelectorAll('article').length,
+       marked: [...document.querySelectorAll('article')].filter((post) => post.querySelector('[data-testid="removeBookmark"]')
+         || [...post.querySelectorAll('button[aria-pressed]')].at(-1)?.getAttribute('aria-pressed') === 'true').length })
+    """
 
     func reload() { web?.load(URLRequest(url: Self.home)) }
 
@@ -95,7 +113,6 @@ final class XBookmarks: NSObject, ObservableObject {
     private func moved(to url: URL?) {
         guard let url else { return }
         let onX = ["x.com", "www.x.com", "twitter.com"].contains(url.host ?? "")
-        onBookmarks = onX && url.path.hasPrefix("/i/bookmarks")
         // Signing in ends on the home timeline; this window is for the bookmarks.
         if onX, url.path == "/home" { web?.load(URLRequest(url: Self.home)) }
     }
@@ -125,6 +142,16 @@ final class XBookmarks: NSObject, ObservableObject {
 
     private func finished(_ body: [String: Any]) {
         let pins = (body["items"] as? [[String: Any]] ?? []).compactMap(Pin.init(entry:))
+        if CommandLine.arguments.contains("--x-probe") {
+            // Numbers only: this runs on a real account.
+            let posts = Dictionary(grouping: pins) { $0.page }.values.compactMap(\.first)
+            print("read", body["count"] ?? 0, "posts", posts.count, "records", pins.count,
+                  "text", posts.filter { $0.note.contains("\n\n") }.count, "pictures", pins.filter { $0.image != nil }.count,
+                  "name", posts.filter { !$0.note.hasSuffix("(@)") && $0.note.contains(" (@") }.count)
+            fflush(stdout)
+            stage = .browsing
+            return
+        }
         guard !pins.isEmpty else { stage = .empty; return }
         let title = (body["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "X yer işaretleri"
         window?.close()
@@ -214,7 +241,7 @@ private struct XBookmarksView: View {
         switch model.stage {
         case .collecting(let count, _): "\(count) gönderi okundu"
         case .empty: "Burada yer işareti bulunamadı"
-        case .browsing: model.blank ? "X yükleniyor…" : model.ready ? "Hazır" : model.signedIn ? "Yer işaretlerini aç" : "X hesabınla giriş yap"
+        case .browsing: model.blank ? "X yükleniyor…" : model.ready ? "Hazır" : model.signedIn ? "Yer İşaretleri sayfasını aç" : "X hesabınla giriş yap"
         }
     }
 
@@ -224,6 +251,7 @@ private struct XBookmarksView: View {
         case .empty: "Sayfa yüklendiyse yeniden dene."
         case .browsing where model.blank: model.slow ? "Beklenenden uzun sürdü; bağlantını kontrol edip yenileyebilirsin." : "İlk açılış yarım dakikayı bulabilir."
         case .browsing: model.ready ? "Yalnızca bir klasörü almak istersen önce onu aç."
+            : model.signedIn ? "Yer işaretli gönderiler görününce düğme açılır."
             : "Giriş X'in kendi sayfasında yapılır; MarkX şifreni görmez. Oturum yalnızca bu Mac'te kalır."
         }
     }

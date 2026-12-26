@@ -13,15 +13,34 @@
     if (url.searchParams.has("name")) url.searchParams.set("name", "large");
     return url.href;
   };
+  // Where the page tells bookmarked posts apart (the filled button), only those are taken: X shows
+  // likes in a tab beside them.
+  // The bookmark button is the last of a post's on/off buttons, after repost and like.
+  const bookmarked = (post) => !!post.querySelector('[data-testid="removeBookmark"]')
+    || [...post.querySelectorAll("button[aria-pressed]")].at(-1)?.getAttribute("aria-pressed") === "true";
+  const marked = [...document.querySelectorAll("article")].some(bookmarked);
+  // X changes how it labels things; each is looked for the old way and the new. A quoted post sits in
+  // a box of its own (role=link), and its words are not this post's.
+  const words = (post) => {
+    const own = [...post.querySelectorAll('[data-testid="tweetText"], div[dir="auto"][lang]')].find((el) => !el.closest('[role="link"]') && el.closest("article") === post);
+    return (own?.innerText || "").replace(/\s*…?\s*(daha fazla(sı| göster)?|show more)…?\s*$/i, "").trim();
+  };
+  const author = (post, handle) => {
+    const el = post.querySelector('[data-testid="User-Name"]')
+      || [...post.querySelectorAll(`a[href="/${handle}"] div[dir="auto"]`)].find((one) => one.innerText.trim());
+    return (el?.innerText || "").trim().split("\n")[0].trim();
+  };
   const scan = () => {
     for (const post of document.querySelectorAll("article")) {
+      if (post.parentElement.closest("article")) continue; // a quoted post, inside the one that quotes it
+      if (marked && !bookmarked(post)) continue;
       // The post's own link is the one around its date; a quoted post further down has its own.
       const link = post.querySelector('a[href*="/status/"] time')?.closest("a") || post.querySelector('a[href*="/status/"]');
       const parts = link?.href.match(/\.com\/([^/]+)\/status\/(\d+)/);
       if (!parts) continue;
       const known = posts.get(parts[2]) || { url: `https://x.com/${parts[1]}/status/${parts[2]}`, handle: parts[1], name: "", text: "", images: new Set() };
-      known.text ||= (post.querySelector('[data-testid="tweetText"]')?.innerText || "").trim();
-      known.name ||= (post.querySelector('[data-testid="User-Name"]')?.innerText || "").split("\n")[0].trim();
+      known.text ||= words(post);
+      known.name ||= author(post, parts[1]);
       // Pictures come in a moment after the post does, so a post already noted is looked at again.
       for (const el of post.querySelectorAll("img, video")) {
         const src = el.tagName === "VIDEO" ? el.poster : el.src;
@@ -46,7 +65,7 @@
       const bottom = page.scrollTop + page.clientHeight >= page.scrollHeight - 8;
       still = posts.size === before && bottom ? still + 1 : 0;
       // More is still loading: be patient. Nothing is: that was the end.
-      if (still >= (document.querySelector('main [role="progressbar"]') ? 25 : 6)) break;
+      if (still >= (document.querySelector('main [role="progressbar"]') ? 25 : 12)) break;
       page.scrollBy(0, page.clientHeight * 0.8);
       await wait(850);
     }
@@ -61,9 +80,9 @@
       if (post.images.size) for (const image of post.images) items.push({ ...base, image });
       else items.push(base);
     }
-    // A bookmark folder has its number in the address and its name in the heading.
-    const heading = /\/i\/bookmarks\/\d+/.test(location.pathname)
-      ? (document.querySelector('[data-testid="primaryColumn"] h2')?.innerText || "").trim().split("\n")[0] : "";
+    // A bookmark folder has its number in the address; its name is on the chosen tab or in the heading.
+    const named = document.querySelector('[role="tab"][aria-selected="true"]') || document.querySelector('[data-testid="primaryColumn"] h2');
+    const heading = /\/\d+\/?$/.test(location.pathname) ? (named?.innerText || "").trim().split("\n")[0] : "";
     delete window.__markxCollecting;
     tell({ done: true, count: posts.size, items, title: heading.slice(0, 80) });
   })();
