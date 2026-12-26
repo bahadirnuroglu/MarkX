@@ -85,7 +85,7 @@ final class Bench: NSObject {
             step = {
                 n += 1
                 guard let motion = GlobeMotion.current else { return }
-                if n < 240 { motion.nudge(CGSize(width: 0.012, height: 0.006)) }
+                if n < 240 { motion.nudge(CGSize(width: 9, height: 4.5)) }
                 else if n < 360 { motion.zoom(by: 0.985, toward: nil) }
                 else { motion.zoom(by: 1.018, toward: nil) }
             }
