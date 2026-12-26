@@ -198,6 +198,8 @@ final class AppSettings: ObservableObject {
         let script = """
         APP="$1"; PID="$2"; NEW="$3"; WORK="$4"
         for i in $(seq 1 100); do kill -0 "$PID" 2>/dev/null || break; sleep 0.1; done
+        # Still running (it was kept open): leave everything as it is, to be offered again next time.
+        if kill -0 "$PID" 2>/dev/null; then rm -rf "$WORK"; exit 1; fi
         rm -rf "$APP.eski"
         mv "$APP" "$APP.eski" || exit 1
         if ditto "$NEW" "$APP"; then
@@ -221,6 +223,8 @@ final class AppSettings: ObservableObject {
                              String(ProcessInfo.processInfo.processIdentifier), fresh.path, work.path]
         guard (try? process.run()) != nil else { return fail("Güncelleme başlatılamadı.") }
         UserDefaults.standard.removeObject(forKey: "update.dismissed")
+        // An open sheet makes the app decline to quit, and the old version would stay up.
+        for window in NSApp.windows { if let sheet = window.attachedSheet { window.endSheet(sheet) } }
         NSApp.terminate(nil)
     }
 

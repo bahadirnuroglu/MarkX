@@ -22,19 +22,18 @@ ditto -x -k "$TMP/MarkX.zip" "$TMP/out"
 # Close a running copy so it can be replaced. Your library lives elsewhere and is not touched.
 if [ -z "${MARKX_DEST:-}" ]; then
   osascript -e 'tell application id "co.hubx.bookmarkx" to quit' >/dev/null 2>&1 || true
-  sleep 1
+  for _ in $(seq 1 20); do pgrep -x MarkX >/dev/null || break; sleep 0.25; done
+  # With a window of its own open (an import, say) it declines to quit. Replaced underneath, the old
+  # one would simply stay on screen, so nothing is touched until it is closed.
+  if pgrep -x MarkX >/dev/null; then
+    echo "MarkX açık ve kapanamadı. Açık penceresini kapatıp ⌘Q ile çık, sonra aynı satırı yeniden çalıştır."
+    exit 1
+  fi
 fi
 rm -rf "$DEST/MarkX.app"
 ditto "$TMP/out/MarkX.app" "$DEST/MarkX.app"
 xattr -dr com.apple.quarantine "$DEST/MarkX.app" 2>/dev/null || true
 
-# The browser extension has to sit in a normal folder for Chrome to load it.
-EXT="$HOME/MarkX Extension"
-if [ -z "${MARKX_NO_EXTENSION:-}" ]; then
-  rm -rf "$EXT"
-  ditto "$DEST/MarkX.app/Contents/Resources/Extension" "$EXT"
-fi
-
 echo "Kuruldu: $DEST/MarkX.app"
 if [ -z "${MARKX_NO_OPEN:-}" ]; then open "$DEST/MarkX.app"; fi
-echo "Tarayıcı eklentisi: chrome://extensions › Developer mode › Load unpacked › $EXT"
+echo "Bundan sonra Spotlight'ta MarkX yazman yeterli."
