@@ -219,6 +219,14 @@ enum DebugHooks {
                 check("the words post is a link that shows its text", fromX.last?.kind == .link && fromX.last?.showsText == true)
                 store.add(.collection(posts, source: "X"), keywords: ["xdeneme"])
                 check("the same posts again add nothing", store.lastAddedIDs.isEmpty && store.lastKnownIDs.count == 2)
+                // read from X in one go: straight into a folder, quickly, and back out again
+                let many = (1...1500).map { Pin(image: nil, page: URL(string: "https://x.com/cok/status/\($0)")!, title: "cok \($0)", note: "metin \($0)") }
+                let had = store.total, clock = Date()
+                let brought3 = store.importPosts(many, into: "X deneme")
+                let took = Date().timeIntervalSince(clock)
+                check("1500 posts go into their folder (\(String(format: "%.1f", took)) s)",
+                      brought3.added == 1500 && store.folders.first { $0.name == "X deneme" }?.count == 1500 && took < 4)
+                check("and can be taken back at once", store.undoImport() == 1500 && store.total == had)
                 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
                 exit(failures == 0 ? 0 : 1)
             }

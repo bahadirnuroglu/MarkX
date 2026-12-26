@@ -491,9 +491,16 @@ final class LibraryStore: ObservableObject {
             var queue: [(String, URL)] = []
             try? db.exec("BEGIN")
             let now = Date()
+            // The links already here, read once: asked for one by one, a long list took seconds.
+            var links: [String: String] = [:]
+            if pins.contains(where: { $0.image == nil }) {
+                for item in all where item.kind == .link {
+                    if let url = item.url.flatMap(URL.init(string:)) { links[Self.canonical(url)] = item.id }
+                }
+            }
             for (index, pin) in pins.enumerated() {
                 guard let source = pin.image ?? pin.page else { continue }
-                if let existing = known[source.absoluteString] ?? (pin.image == nil ? existingLink(source)?.id : nil) {
+                if let existing = known[source.absoluteString] ?? (pin.image == nil ? links[Self.canonical(source)] : nil) {
                     lastKnownIDs.append(existing)
                     continue
                 }
@@ -568,6 +575,17 @@ final class LibraryStore: ObservableObject {
     /// The links the last bookmark import brought in, so it can be taken back as a whole.
     private(set) var lastImported: [Item.ID] = []
 
+    /// Posts read from X go straight in, into a folder of their own: they were asked for with a button
+    /// already. (Left waiting in the floating bar for a Return, they were lost sight of.)
+    func importPosts(_ pins: [Pin], into name: String) -> (added: Int, known: Int, folder: String?) {
+        add(.collection(pins, source: name), keywords: [name])
+        let added = lastAddedIDs, known = lastKnownIDs
+        let folder = createFolder(name)
+        if let folder { setFolder(folder.id, contains: true, for: added + known) }
+        lastImported = added
+        return (added.count, known.count, folder?.id)
+    }
+
     /// Takes the last bookmark import back. Returns how many links were removed.
     @discardableResult
     func undoImport() -> Int {
@@ -577,6 +595,8 @@ final class LibraryStore: ObservableObject {
         try? db.exec("BEGIN")
         for id in ids {
             if let thumb = byID[id]?.thumbName { try? FileManager.default.removeItem(at: thumbsDir.appending(path: thumb)) }
+            if let file = byID[id]?.fileName { try? FileManager.default.removeItem(at: filesDir.appending(path: file)) }
+            forgetDownload(id)
             try? db.run("DELETE FROM items WHERE id = ?", [id])
             try? db.run("DELETE FROM items_fts WHERE id = ?", [id])
             try? db.run("DELETE FROM item_folders WHERE item_id = ?", [id])

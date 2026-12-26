@@ -9,7 +9,7 @@ import WebKit
 final class XBookmarks: NSObject, ObservableObject {
     static let shared = XBookmarks()
 
-    enum Stage: Equatable { case browsing, collecting(Int, waiting: Bool), empty }
+    enum Stage: Equatable { case browsing, collecting(Int, waiting: Bool), empty, saved(added: Int, known: Int), undone(Int) }
     @Published private(set) var stage = Stage.browsing
     /// The page showing has bookmarked posts on it. Judged by the posts, not by the address: X has
     /// moved this page before (its bookmarks now sit in a tab of "History").
@@ -22,6 +22,7 @@ final class XBookmarks: NSObject, ObservableObject {
 
     private(set) var web: WKWebView?
     private var window: NSWindow?
+    private var folder: String?
     private var popup: NSWindow?
     private var watching: NSKeyValueObservation?
     private var pulse: Task<Void, Never>?
@@ -121,10 +122,14 @@ final class XBookmarks: NSObject, ObservableObject {
         guard ready, let web, let file = Bundle.main.url(forResource: "x-bookmarks", withExtension: "js"),
               let script = try? String(contentsOf: file, encoding: .utf8) else { return }
         stage = .collecting(0, waiting: false)
+        // X draws nothing in a window that is covered. While the list is read this one stays above the
+        // others, so you can get on with something else beside it.
+        window?.level = .floating
         web.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
             if case .failure(let error) = result {
                 NSLog("MarkX X bookmarks: %@", "\(error)")
                 self?.stage = .empty
+                self?.window?.level = .normal
             }
         }
     }
@@ -141,6 +146,7 @@ final class XBookmarks: NSObject, ObservableObject {
     }
 
     private func finished(_ body: [String: Any]) {
+        window?.level = .normal
         let pins = (body["items"] as? [[String: Any]] ?? []).compactMap(Pin.init(entry:))
         if CommandLine.arguments.contains("--x-probe") {
             // Numbers only: this runs on a real account.
@@ -154,8 +160,22 @@ final class XBookmarks: NSObject, ObservableObject {
         }
         guard !pins.isEmpty else { stage = .empty; return }
         let title = (body["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "X yer işaretleri"
+        let outcome = LibraryStore.shared.importPosts(pins, into: title)
+        folder = outcome.folder
+        stage = .saved(added: outcome.added, known: outcome.known)
+        // Minutes may have gone by in another app: say it is done.
+        NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    func undo() { stage = .undone(LibraryStore.shared.undoImport()) }
+
+    /// The library, on the folder they went into.
+    func reveal() {
         window?.close()
-        GlobalBar.shared.show(adding: .collection(pins, source: title))
+        AppActions.showLibrary()
+        LibraryStore.shared.query = ""
+        LibraryStore.shared.filter = nil
+        LibraryStore.shared.folderFilter = folder
     }
 }
 
@@ -219,6 +239,9 @@ private struct XBookmarksView: View {
                 if case .collecting = model.stage {
                     ProgressView().controlSize(.small)
                     Button("Durdur ve al") { model.stop() }
+                } else if case .saved(let added, _) = model.stage {
+                    if added > 0 { Button("Geri Al") { model.undo() } }
+                    Button("Kitaplıkta Göster") { model.reveal() }.keyboardShortcut(.defaultAction)
                 } else {
                     if model.blank { ProgressView().controlSize(.small) }
                     if model.slow { Button("Yenile") { model.reload() } }
@@ -241,14 +264,18 @@ private struct XBookmarksView: View {
         switch model.stage {
         case .collecting(let count, _): "\(count) gönderi okundu"
         case .empty: "Burada yer işareti bulunamadı"
+        case .saved(let added, _): added == 0 ? "Hepsi sende zaten var" : "\(added) kayıt kitaplığına eklendi"
+        case .undone(let count): "\(count) kayıt geri alındı"
         case .browsing: model.blank ? "X yükleniyor…" : model.ready ? "Hazır" : model.signedIn ? "Yer İşaretleri sayfasını aç" : "X hesabınla giriş yap"
         }
     }
 
     private var detail: String {
         switch model.stage {
-        case .collecting(_, let waiting): waiting ? "Devam etmesi için bu pencere görünür olmalı." : "Liste sonuna kadar okunuyor. Pencere açık kalsın."
+        case .collecting(_, let waiting): waiting ? "Devam etmesi için bu pencere görünür olmalı." : "Liste sonuna kadar okunuyor. Başka işine bakabilirsin; pencereyi kapatma."
         case .empty: "Sayfa yüklendiyse yeniden dene."
+        case .saved(_, let known): (known > 0 ? "\(known) tanesi zaten vardı. " : "") + "Görseller arka planda iniyor."
+        case .undone: "Kitaplığın önceki halinde."
         case .browsing where model.blank: model.slow ? "Beklenenden uzun sürdü; bağlantını kontrol edip yenileyebilirsin." : "İlk açılış yarım dakikayı bulabilir."
         case .browsing: model.ready ? "Yalnızca bir klasörü almak istersen önce onu aç."
             : model.signedIn ? "Yer işaretli gönderiler görününce düğme açılır."
