@@ -72,9 +72,9 @@ struct MainView: View {
                 // nearer the edge, with a little dark over it, so the tabs and the bar are read against
                 // something calm, not against pictures.
                 VStack(spacing: 0) {
-                    EdgeBlur(edge: .top).frame(height: 38)
+                    EdgeBlur(edge: .top).frame(height: 70)
                     Spacer(minLength: 0)
-                    EdgeBlur(edge: .bottom).frame(height: 50)
+                    EdgeBlur(edge: .bottom).frame(height: 70)
                 }
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
@@ -1090,23 +1090,93 @@ struct CardCorner: View {
     }
 }
 
-/// A strip of frosted glass that is full at the window's edge and thins out to nothing towards the middle.
+/// Behind the bars the cards go out of focus, a little at the bar's inner side and more towards the window's
+/// edge, so what is written on the bars is read against something soft. It ends where the bars end.
 private struct EdgeBlur: View {
     let edge: VerticalEdge
 
     var body: some View {
         let outer: UnitPoint = edge == .top ? .top : .bottom
         let inner: UnitPoint = edge == .top ? .bottom : .top
-        Rectangle()
-            .fill(.ultraThinMaterial)
-            // Dark enough at the very edge that a card passing under it is gone, not a blurred slab of itself.
-            .overlay(LinearGradient(stops: [.init(color: Color(white: 0.035).opacity(0.96), location: 0),
-                                            .init(color: Color(white: 0.035).opacity(0.7), location: 0.4),
+        ProgressiveBlur(edge: edge)
+            // A light shade with it, for white cards under white words; dark at the very edge, where a card
+            // has to be gone and not a slab of itself.
+            .overlay(LinearGradient(stops: [.init(color: Color(white: 0.035).opacity(0.9), location: 0),
+                                            .init(color: Color(white: 0.035).opacity(0.45), location: 0.3),
+                                            .init(color: Color(white: 0.035).opacity(0.2), location: 0.7),
                                             .init(color: .clear, location: 1)], startPoint: outer, endPoint: inner))
-            // Full only at the very edge and thinning from there on: no band with a top to it.
-            .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.7), location: 0.3),
-                                         .init(color: .black.opacity(0.28), location: 0.65), .init(color: .clear, location: 1)],
-                                 startPoint: outer, endPoint: inner))
+    }
+}
+
+/// A blur whose strength follows a gradient: none at the inner side, full at the window's edge. It is the
+/// layer the system's own toolbars use, reached by name because it has no public one; should a later macOS
+/// not have it, a pane of thin material fading out takes its place.
+private struct ProgressiveBlur: View {
+    let edge: VerticalEdge
+    static let available: Bool = NSClassFromString("CABackdropLayer") is CALayer.Type
+        && (NSClassFromString("CAFilter") as? NSObject.Type)?.responds(to: Selector(("filterWithType:"))) == true
+
+    var body: some View {
+        if Self.available { Pane(edge: edge) } else {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask(LinearGradient(colors: [.black, .black.opacity(0.6), .clear], startPoint: edge == .top ? .top : .bottom, endPoint: edge == .top ? .bottom : .top))
+        }
+    }
+
+    private struct Pane: NSViewRepresentable {
+        let edge: VerticalEdge
+        func makeNSView(context: Context) -> Strip { Strip(edge: edge) }
+        func updateNSView(_ view: Strip, context: Context) {}
+    }
+
+    private final class Strip: NSView {
+        /// (A layer of its own: AppKit clears the filters of a view's main layer.)
+        private var pane: CALayer?
+
+        init(edge: VerticalEdge) {
+            super.init(frame: .zero)
+            wantsLayer = true
+            layer?.masksToBounds = true
+            pane = Self.make(top: edge == .top)
+            if let pane { layer?.addSublayer(pane) }
+        }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pane?.frame = bounds
+            CATransaction.commit()
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        private static func make(top: Bool) -> CALayer? {
+            guard let kind = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+                  let filters = NSClassFromString("CAFilter") as? NSObject.Type,
+                  let blur = filters.perform(Selector(("filterWithType:")), with: "variableBlur")?.takeUnretainedValue() as? NSObject,
+                  let ramp = ramp(top: top) else { return nil }
+            blur.setValue(7.0, forKey: "inputRadius")
+            blur.setValue(ramp, forKey: "inputMaskImage")
+            blur.setValue(true, forKey: "inputNormalizeEdges")
+            let layer = kind.init()
+            layer.filters = [blur]
+            layer.setValue(0.5, forKey: "scale")
+            return layer
+        }
+
+        /// How strong the blur is from the window's edge (opaque) inwards (clear): gentle behind the bar.
+        private static func ramp(top: Bool) -> CGImage? {
+            guard let context = CGContext(data: nil, width: 1, height: 64, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            for row in 0..<64 {
+                let out = Double(row) / 63, away = top ? out : 1 - out   // 0 at the window's edge
+                context.setFillColor(CGColor(gray: 0, alpha: pow(1 - away, 1.2)))
+                context.fill(CGRect(x: 0, y: 63 - row, width: 1, height: 1))
+            }
+            return context.makeImage()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 }
 
