@@ -696,10 +696,8 @@ final class GlobeLayerView: NSView {
     }
 
     private var cards: [Item.ID: Card] = [:]
-    private var queue: [Item.ID] = []
+    private var queue: [Turn] = []
     private var loading: Set<String> = []
-    /// Thumbnails that could not be read: their cards are drawn without a picture, once.
-    private var unreadable: Set<String> = []
     private var lastZoom = 0.0
     private var zoomChanged = 0.0
     private var settleTimer: Timer?
@@ -742,10 +740,18 @@ final class GlobeLayerView: NSView {
 
     static func trim() { GlobeCardStore.shared.trim() }
 
+    /// For the bench: cards on screen, and how many of them are still only a stand-in.
+    static weak var current: GlobeLayerView?
+    var unfinished: (of: Int, stuck: Int) {
+        let shown = cards.values.filter { $0.layer.frame.intersects(bounds) }
+        return (shown.count, shown.filter { $0.key != $0.wanted }.count)
+    }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
+        Self.current = self
         NotificationCenter.default.addObserver(self, selector: #selector(rest), name: Rest.begin, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(wake), name: Rest.end, object: nil)
     }
@@ -868,31 +874,38 @@ final class GlobeLayerView: NSView {
         card.layer.contents = image
     }
 
+    /// Reads the card's picture and puts the card in line to be drawn, with the picture in hand.
+    /// (It used to look the picture up again when its turn came. With many cards on screen the cache had
+    /// let go of it by then, it was read again, and so on without end: every core busy, no card finished.)
     private func request(_ id: Item.ID) {
         guard let card = cards[id] else { return }
         let wanted = card.wanted
         guard !loading.contains(wanted) else { return }
         loading.insert(wanted)
-        if let name = card.item.thumbName {
-            let pixels = GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step))
-            Task { @MainActor [weak self] in
-                if await ThumbCache.shared.prepare(named: name, pixels: pixels) == nil { self?.unreadable.insert(name) }
-                guard let self else { return }
-                if let card = self.cards[id], card.key.isEmpty {
-                    CATransaction.begin()
-                    CATransaction.setDisableActions(true)
-                    self.standIn(card, name: name)
-                    CATransaction.commit()
-                }
-                self.enqueue(id)
+        guard let name = card.item.thumbName else { enqueue(Turn(id: id, wanted: wanted, image: nil)); return }
+        let pixels = GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step))
+        Task { @MainActor [weak self] in
+            // Nothing to read (a broken file): the card is drawn without a picture, once.
+            let image = await ThumbCache.shared.prepare(named: name, pixels: pixels)
+            guard let self else { return }
+            if let image, let card = self.cards[id], card.key.isEmpty {
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                card.layer.contentsGravity = .resizeAspectFill
+                card.layer.contents = image
+                CATransaction.commit()
             }
-        } else {
-            enqueue(id)
+            self.enqueue(Turn(id: id, wanted: wanted, image: image))
         }
     }
 
-    private func enqueue(_ id: Item.ID) {
-        queue.append(id)
+    private struct Turn {
+        let id: Item.ID, wanted: String
+        let image: CGImage?
+    }
+
+    private func enqueue(_ turn: Turn) {
+        queue.append(turn)
         drain()
     }
 
@@ -902,21 +915,14 @@ final class GlobeLayerView: NSView {
     /// Hands waiting cards out to be drawn, a few at a time and the latest asked for first.
     private func drain() {
         let scale = window?.backingScaleFactor ?? 2
-        while drawing < 4, let id = queue.popLast() {
-            guard let card = cards[id] else { continue }
-            let wanted = card.wanted
+        while drawing < 4, let turn = queue.popLast() {
+            let id = turn.id, wanted = turn.wanted, image = turn.image
+            // Whatever comes of it, this request is over: the card can ask again.
             loading.remove(wanted)
-            guard card.key != wanted else { continue }
-            if let ready = GlobeCardStore.shared.picture(wanted) { put(ready, on: card, key: wanted); continue }
-            let image = card.item.thumbName.flatMap {
-                ThumbCache.shared.ready(named: $0, pixels: GlobeCardStore.thumbPixels(GlobeCardStore.width(ofStep: card.step)))
-            }
-            // The card changed size while its picture was being read (a zoom, the window settling):
-            // the picture for the new size is asked for, instead of drawing the card without one.
-            if image == nil, let name = card.item.thumbName, !unreadable.contains(name) {
-                request(id)
-                continue
-            }
+            guard let card = cards[id], card.key != card.wanted else { continue }
+            if let ready = GlobeCardStore.shared.picture(card.wanted) { put(ready, on: card, key: card.wanted); continue }
+            // It changed (a zoom, a selection) while its picture was being read: once more, as it is now.
+            if card.wanted != wanted { request(id); continue }
             let ink = GlobeInk(card.item, step: card.step, aspect: aspect, selected: card.selected, focused: card.focused, scale: scale)
             drawing += 1
             DispatchQueue.global(qos: .userInitiated).async {

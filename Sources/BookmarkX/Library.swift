@@ -1284,7 +1284,8 @@ final class ThumbCache: @unchecked Sendable {
     // (An NSImage from a file is only unpacked when first drawn, on the main thread, in the middle of a scroll.)
     private let ready: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 64 * 1024 * 1024
+        // Debug: --no-cache keeps nothing, as when the Mac is short of memory.
+        cache.totalCostLimit = CommandLine.arguments.contains("--no-cache") ? 1 : 64 * 1024 * 1024
         return cache
     }()
     static let cardPixels = 640

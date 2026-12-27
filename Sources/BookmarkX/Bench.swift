@@ -31,6 +31,9 @@ final class Bench: NSObject {
         return Double(t.tv_sec) + Double(t.tv_usec) / 1_000_000
     }
 
+    /// Seconds of processor time used so far.
+    private static func cpu() -> Double { Double(clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)) / 1e9 }
+
     static func runIfAsked() {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--bench"), args.indices.contains(i + 1) else { return }
@@ -91,9 +94,10 @@ final class Bench: NSObject {
             step = {
                 n += 1
                 guard let motion = GlobeMotion.current else { return }
-                if n < 240 { motion.nudge(CGSize(width: 9, height: 4.5)) }
+                // Out and back, so cards leave and return; then away from it all and close again.
+                if n < 240 { motion.nudge(CGSize(width: n < 120 ? 18 : -18, height: n < 120 ? 9 : -9)) }
                 else if n < 360 { motion.zoom(by: 0.985, toward: nil) }
-                else { motion.zoom(by: 1.018, toward: nil) }
+                else if GlobeMotion.current?.zoom ?? 1 < 0.6 { motion.zoom(by: 1.018, toward: nil) }
             }
         }
         gaps = []
@@ -101,7 +105,18 @@ final class Bench: NSObject {
         Self.waits = []; Self.gone = 0; Self.empties = []
         link = window.screen?.displayLink(target: self, selector: #selector(tick(_:)))
         link?.add(to: .main, forMode: .common)
-        DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "import" ? 25 : 8)) { self.finish(mode) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "import" ? 25 : 8)) {
+            self.link?.invalidate()
+            let spent = Self.cpu()
+            // Everything has stopped: a moment later every card has to be finished, not a stand-in.
+            DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "globe" ? 2 : 0)) {
+                if mode == "globe", let left = GlobeLayerView.current?.unfinished { 
+                    print("bench globe at rest: \(left.stuck) of \(left.of) cards never finished")
+                    print(String(format: "bench globe at rest: %.0f%% cpu", (Self.cpu() - spent) / 2 * 100))
+                }
+                self.finish(mode)
+            }
+        }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
