@@ -408,7 +408,7 @@ struct MainView: View {
     // MARK: Top bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        TopBarLayout {
             HStack(spacing: 10) {
                 Wordmark().frame(height: 12)
                 Text("\(store.total) kayıt")
@@ -425,11 +425,10 @@ struct MainView: View {
             .barBackground()
             .fixedSize()
 
-            Spacer(minLength: 4)
             folderTabs
-            typeFilter
-            Spacer(minLength: 4)
+            HStack(spacing: 0) { typeFilter }
 
+            HStack(spacing: 10) {
             HStack(spacing: 2) {
                 Segment(symbol: "globe", label: nil, help: "Küre görünümü", active: globeMode, space: modeSpace) { globeMode = true }
                 Segment(symbol: "square.grid.2x2", label: nil, help: "Izgara görünümü", active: !globeMode, space: modeSpace) { globeMode = false }
@@ -460,6 +459,7 @@ struct MainView: View {
                 }
             }
             .fixedSize()
+            }
         }
         .padding(.horizontal, 24)
         .padding(.top, 6)
@@ -540,8 +540,6 @@ struct MainView: View {
         .coordinateSpace(name: "tabs")
         .scrollIndicators(.never)
         .frame(height: 38)
-        .frame(maxWidth: 560)
-        .fixedSize(horizontal: true, vertical: false)
         .background(GeometryReader { bar in
             Color.clear
                 .onAppear { tabsWidth = bar.size.width }
@@ -1026,6 +1024,38 @@ private struct EmptyState: View {
 }
 
 // MARK: Grid
+
+/// The top bar: the name at the left, the views at the right, and between them the folders and kinds.
+/// The folders take the room they need as far as there is any, keeping some air on both sides; when there
+/// is not enough they scroll. In a narrow window it is the air that goes first.
+private struct TopBarLayout: Layout {
+    private let spacing = 10.0
+
+    private func air(_ width: Double) -> Double { min(100, max(14, (width - 900) * 0.16)) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 1000, height: subviews.map { $0.sizeThatFits(.unspecified).height }.max() ?? 38)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 4 else { return }
+        let name = subviews[0].sizeThatFits(.unspecified), kinds = subviews[2].sizeThatFits(.unspecified), views = subviews[3].sizeThatFits(.unspecified)
+        let between = kinds.width > 0 ? spacing : 0, all = subviews[1].sizeThatFits(.unspecified).width
+        let free = bounds.width - name.width - views.width - kinds.width - between
+        var air = air(bounds.width)
+        // Short of showing every folder by only a little: some of the air is given up for that.
+        if free - 2 * air < all, free - all >= 2 * min(air, 36) { air = (free - all) / 2 }
+        let folders = max(120, min(all, free - 2 * air))
+        let group = folders + between + kinds.width
+        // In the middle of the window, unless that would bring it too close to either end.
+        let left = bounds.minX + name.width + air, right = bounds.maxX - views.width - air - group
+        let x = max(left, min(bounds.midX - group / 2, right))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(width: folders, height: 38))
+        subviews[2].place(at: CGPoint(x: x + folders + between, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[3].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}
 
 /// The corner of a card: a spinner while its picture is being made, and under the pointer a
 /// button that goes straight to the link (the page itself, or where a picture came from).
