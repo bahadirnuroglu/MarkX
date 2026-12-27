@@ -1284,7 +1284,7 @@ final class ThumbCache: @unchecked Sendable {
     // (An NSImage from a file is only unpacked when first drawn, on the main thread, in the middle of a scroll.)
     private let ready: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 120 * 1024 * 1024
+        cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
     static let cardPixels = 640
@@ -1392,6 +1392,12 @@ final class ThumbCache: @unchecked Sendable {
             kCGImageSourceThumbnailMaxPixelSize: pixels,
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    /// Everything that can be read again, except the tiny stand-ins.
+    func trim() {
+        ready.removeAllObjects()
+        cache.removeAllObjects()
     }
 
     /// A thumbnail was made again (new picture for the same item).

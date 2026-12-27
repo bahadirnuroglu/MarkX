@@ -100,20 +100,25 @@ final class AppSettings: ObservableObject {
 
     // MARK: Updates
 
-    /// Asks GitHub what the newest release is. At most once a day; says nothing about this Mac.
+    /// Asks GitHub what the newest release is. Every few hours at most; says nothing about this Mac.
+    /// Mostly the answer is "nothing new" (304), a few hundred bytes.
     func checkForUpdate() async {
         guard !Self.testing else { return }
         let defaults = UserDefaults.standard
         if let seen = defaults.string(forKey: "update.seen"), Self.isNewer(seen, than: Self.version) { newerVersion = seen }
-        if let last = defaults.object(forKey: "update.checked") as? Date, Date().timeIntervalSince(last) < 24 * 3600 { return }
+        if let last = defaults.object(forKey: "update.checked") as? Date, Date().timeIntervalSince(last) < 3 * 3600 { return }
         guard let url = URL(string: "https://api.github.com/repos/bahadirnuroglu/MarkX/releases/latest") else { return }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200,
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        if let mark = defaults.string(forKey: "update.etag") { request.setValue(mark, forHTTPHeaderField: "If-None-Match") }
+        guard let (data, answer) = try? await URLSession.shared.data(for: request), let response = answer as? HTTPURLResponse else { return }
+        if response.statusCode == 304 { defaults.set(Date(), forKey: "update.checked"); return }
+        guard response.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String else { return }
         defaults.set(Date(), forKey: "update.checked")
+        defaults.set(response.value(forHTTPHeaderField: "Etag"), forKey: "update.etag")
         let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         defaults.set(latest, forKey: "update.seen")
         updateNotes = Self.notes(from: json["body"] as? String ?? "")

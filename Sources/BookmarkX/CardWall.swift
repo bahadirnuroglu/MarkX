@@ -114,10 +114,23 @@ final class Wall: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
+        NotificationCenter.default.addObserver(self, selector: #selector(rest), name: Rest.begin, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(wake), name: Rest.end, object: nil)
         watching = CoverActivity.shared.$ids.receive(on: DispatchQueue.main).sink { [weak self] _ in self?.showBusy() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// Nobody is looking: the cards come down, and go back up when somebody is.
+    @objc private func rest() {
+        for card in cards.values { card.task?.cancel(); card.root.removeFromSuperlayer() }
+        cards = [:]
+        spare = []
+        CardInk.trim()
+        hideHover()
+    }
+
+    @objc private func wake() { refresh() }
 
     // MARK: What to show
 
@@ -219,7 +232,7 @@ final class Wall: NSView {
 
     /// `moving`: only the window has moved, so the cards already up are as they should be.
     private func refresh(glide: Bool = false, moving: Bool = false) {
-        guard let root = layer, let clip = enclosingScrollView?.contentView else { return }
+        guard let root = layer, let clip = enclosingScrollView?.contentView, !Rest.resting else { return }
         let port = clip.bounds
         doneAt = port.minY
         let scale = window?.backingScaleFactor ?? 2
@@ -511,6 +524,8 @@ private enum CardInk {
     private static var widths: [String: Double] = [:]
     private static var noteHeights: [String: Double] = [:]
     private static var symbols: [String: CGImage] = [:]
+
+    static func trim() { cache.removeAllObjects() }
 
     // MARK: Sizes
 

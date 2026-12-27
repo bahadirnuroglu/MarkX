@@ -114,15 +114,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         LocalBridge.shared.start()
         DebugHooks.run()
-        // Quietly, in the background: a weekly backup, and a look for a newer release. Again every six hours
-        // for a Mac that is never restarted.
+        Rest.watch()
+        // Quietly, once the window is up: a weekly backup, and a look for a newer release. After that a few
+        // times a day, whenever it suits the Mac.
         Task { @MainActor in
-            while true {
-                await AppSettings.shared.backUpIfDue()
-                await AppSettings.shared.checkForUpdate()
-                try? await Task.sleep(for: .seconds(6 * 3600))
-            }
+            try? await Task.sleep(for: .seconds(5))
+            await AppSettings.shared.backUpIfDue()
+            await AppSettings.shared.checkForUpdate()
         }
+        Rest.keepHouse()
     }
 
     /// A .markx file double-clicked in Finder (or dropped on the Dock icon): look inside before importing.

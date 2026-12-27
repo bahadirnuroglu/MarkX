@@ -538,7 +538,7 @@ private final class GlobeCardStore {
     static let shared = GlobeCardStore()
     private let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 150 * 1024 * 1024
+        cache.totalCostLimit = 96 * 1024 * 1024
         return cache
     }()
 
@@ -556,6 +556,7 @@ private final class GlobeCardStore {
 
     func picture(_ key: String) -> CGImage? { cache.object(forKey: key as NSString) }
 
+    func trim() { cache.removeAllObjects() }
     func keep(_ picture: CGImage, key: String) { cache.setObject(picture, forKey: key as NSString, cost: picture.bytesPerRow * picture.height) }
 }
 
@@ -739,16 +740,30 @@ final class GlobeLayerView: NSView {
 
     override var isFlipped: Bool { true }
 
+    static func trim() { GlobeCardStore.shared.trim() }
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
+        NotificationCenter.default.addObserver(self, selector: #selector(rest), name: Rest.begin, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(wake), name: Rest.end, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     // Clicks, hovering and scrolling belong to the SwiftUI views around this one.
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    /// Nobody is looking: the cards come down, and go back up when somebody is.
+    @objc private func rest() {
+        for card in cards.values { card.layer.removeFromSuperlayer() }
+        cards = [:]
+        queue = []
+        loading = []
+    }
+
+    @objc private func wake() { needsLayout = true }
 
     override func layout() {
         super.layout()
@@ -758,7 +773,7 @@ final class GlobeLayerView: NSView {
     fileprivate func show(_ places: [GlobeView.Placement], cardSize: CGSize, zoom: Double, perspective: Double,
                           selection: Set<Item.ID>, focus: Item.ID?, lifted: Item.ID?) {
         last = (places, cardSize, zoom, perspective, selection, focus, lifted)
-        guard let root = layer, cardSize.width > 1 else { return }
+        guard let root = layer, cardSize.width > 1, !Rest.resting else { return }
         let now = CACurrentMediaTime()
         if abs(zoom - lastZoom) > 0.0005 {
             lastZoom = zoom

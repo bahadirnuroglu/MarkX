@@ -878,9 +878,12 @@ struct GlassTextButton: View {
 enum FullImageCache {
     private static let cache: NSCache<NSURL, NSImage> = {
         let cache = NSCache<NSURL, NSImage>()
-        cache.countLimit = 12
+        // The one on screen and its neighbours. Full pictures are tens of megabytes each.
+        cache.countLimit = 4
         return cache
     }()
+
+    static func trim() { cache.removeAllObjects() }
 
     static func cached(_ url: URL) -> NSImage? { cache.object(forKey: url as NSURL) }
 
