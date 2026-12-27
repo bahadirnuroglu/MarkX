@@ -20,6 +20,11 @@ final class XBookmarks: NSObject, ObservableObject {
     /// Whether there is a session in this window. (Only that the cookie is there; it is not read.)
     @Published private(set) var signedIn = false
 
+    /// Only what is new is wanted: a small window in the corner that starts by itself, stops at the posts
+    /// already had, and goes away when it is done.
+    @Published private(set) var fresh = false
+    private var goodbye: DispatchWorkItem?
+
     private(set) var web: WKWebView?
     private var window: NSWindow?
     private var folder: String?
@@ -32,7 +37,35 @@ final class XBookmarks: NSObject, ObservableObject {
     private static let data = WKWebsiteDataStore(forIdentifier: UUID(uuidString: "6D61726B-7800-4000-8000-78626F6F6B73")!)
 
     /// `page`: debug, a stand-in for X's page.
+    func fetchNew(page: String? = nil) {
+        if window != nil {
+            if case .collecting = stage { return }
+            window?.close()
+        }
+        fresh = true
+        open(page: page)
+        guard let window, let screen = (NSApp.mainWindow?.screen ?? NSScreen.main)?.visibleFrame else { return }
+        window.setFrame(NSRect(x: screen.maxX - 460, y: screen.minY + 20, width: 440, height: 560), display: true)
+        window.level = .floating
+        window.orderFrontRegardless()
+    }
+
+    /// Something is needed from the user after all (signing in): the window comes to the middle at full size.
+    private func grow() {
+        guard fresh, let window else { return }
+        fresh = false
+        window.level = .normal
+        window.setContentSize(NSSize(width: 760, height: 860))
+        window.center()
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        later = true
+    }
+    /// It started as a look for new posts, so that is what it goes on with once signed in.
+    private var later = false
+
     func show(page: String? = nil) {
+        if fresh { window?.close() }
         if window == nil { open(page: page) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -86,6 +119,10 @@ final class XBookmarks: NSObject, ObservableObject {
                 let marked = (seen?["marked"] as? Int ?? 0) > 0
                     || (web.url?.path.hasPrefix("/i/bookmarks") == true && (seen?["posts"] as? Int ?? 0) > 0)
                 if marked != self.onBookmarks { self.onBookmarks = marked }
+                if self.fresh || self.later {
+                    if self.ready, self.stage == .browsing { self.later = false; self.collect(onlyNew: true) }
+                    else if self.fresh, !nothing, !session { self.grow() }
+                }
                 if CommandLine.arguments.contains("--x-probe") {
                     if self.ready, self.stage == .browsing { self.collect(); DispatchQueue.main.asyncAfter(deadline: .now() + 30) { self.stop() } }
                     print("probe", web.url?.path ?? "-", seen ?? [:], "session", session)
@@ -118,9 +155,15 @@ final class XBookmarks: NSObject, ObservableObject {
         if onX, url.path == "/home" { web?.load(URLRequest(url: Self.home)) }
     }
 
-    func collect() {
+    /// The posts that were had before this reading; nil when everything is wanted.
+    private var had: Set<String>?
+
+    func collect(onlyNew: Bool = false) {
         guard ready, let web, let file = Bundle.main.url(forResource: "x-bookmarks", withExtension: "js"),
-              let script = try? String(contentsOf: file, encoding: .utf8) else { return }
+              var script = try? String(contentsOf: file, encoding: .utf8) else { return }
+        had = onlyNew ? LibraryStore.shared.knownPosts() : nil
+        // (Digits only, so it can be written into the script as it is.)
+        if let had { script = "window.__markxKnown = [" + had.map { "\"\($0)\"" }.joined(separator: ",") + "];\n" + script }
         stage = .collecting(0, waiting: false)
         // X draws nothing in a window that is covered. While the list is read this one stays above the
         // others, so you can get on with something else beside it.
@@ -146,7 +189,7 @@ final class XBookmarks: NSObject, ObservableObject {
     }
 
     private func finished(_ body: [String: Any]) {
-        window?.level = .normal
+        window?.level = fresh ? .floating : .normal
         let pins = (body["items"] as? [[String: Any]] ?? []).compactMap(Pin.init(entry:))
         if CommandLine.arguments.contains("--x-probe") {
             // Numbers only: this runs on a real account.
@@ -158,14 +201,36 @@ final class XBookmarks: NSObject, ObservableObject {
             stage = .browsing
             return
         }
+        if had != nil, pins.isEmpty, (body["count"] as? Int ?? 0) > 0 {
+            stage = .saved(added: 0, known: 0)
+            folder = LibraryStore.shared.xFolder?.id
+            leave()
+            return
+        }
         guard !pins.isEmpty else { stage = .empty; return }
-        let title = (body["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "X yer işaretleri"
-        let outcome = LibraryStore.shared.importPosts(pins, into: title)
+        let title = (body["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? LibraryStore.xFolderName
+        let outcome = LibraryStore.shared.importPosts(pins, into: title, onlyNew: had != nil)
         folder = outcome.folder
         stage = .saved(added: outcome.added, known: outcome.known)
+        leave()
         // Minutes may have gone by in another app: say it is done.
-        NSApp.requestUserAttention(.informationalRequest)
+        if !fresh { NSApp.requestUserAttention(.informationalRequest) }
     }
+
+    /// The small window has said its piece.
+    private func leave() {
+        guard fresh else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { if let self, self.fresh, case .saved = self.stage { self.window?.close() } }
+        }
+        goodbye = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
+    }
+
+    /// Whether it was only looking for new posts.
+    var onlyNew: Bool { had != nil }
+
+    var nothingNew: Bool { if case .saved(0, _) = stage { return true } else { return false } }
 
     func undo() { stage = .undone(LibraryStore.shared.undoImport()) }
 
@@ -220,6 +285,9 @@ extension XBookmarks: WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate {
         web = nil
         window = nil
         onBookmarks = false
+        goodbye?.cancel()
+        goodbye = nil
+        (fresh, later) = (false, false)
     }
 }
 
@@ -245,26 +313,28 @@ private struct XBookmarksView: View {
                 } else {
                     if model.blank { ProgressView().controlSize(.small) }
                     if model.slow { Button("Yenile") { model.reload() } }
-                    if model.signedIn {
+                    if model.signedIn, !model.fresh {
                         Button("X'ten Çık") { model.signOut() }
                             .help("Bu penceredeki X oturumunu kapatır. Tarayıcındaki oturuma dokunmaz.")
                     }
-                    Button("Yer İşaretlerini Al") { model.collect() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!model.ready)
+                    if !model.fresh {
+                        Button("Yer İşaretlerini Al") { model.collect() }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!model.ready)
+                    }
                 }
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
         }
-        .frame(minWidth: 620, minHeight: 560)
+        .frame(minWidth: model.fresh ? 420 : 620, minHeight: 480)
     }
 
     private var headline: String {
         switch model.stage {
         case .collecting(let count, _): "\(count) gönderi okundu"
         case .empty: "Burada yer işareti bulunamadı"
-        case .saved(let added, _): added == 0 ? "Hepsi sende zaten var" : "\(added) kayıt kitaplığına eklendi"
+        case .saved(let added, _): added == 0 ? (model.onlyNew ? "Yeni gönderi yok" : "Hepsi sende zaten var") : "\(added) kayıt kitaplığına eklendi"
         case .undone(let count): "\(count) kayıt geri alındı"
         case .browsing: model.blank ? "X yükleniyor…" : model.ready ? "Hazır" : model.signedIn ? "Yer İşaretleri sayfasını aç" : "X hesabınla giriş yap"
         }
@@ -272,9 +342,9 @@ private struct XBookmarksView: View {
 
     private var detail: String {
         switch model.stage {
-        case .collecting(_, let waiting): waiting ? "Devam etmesi için bu pencere görünür olmalı." : "Liste sonuna kadar okunuyor. Başka işine bakabilirsin; pencereyi kapatma."
+        case .collecting(_, let waiting): waiting ? "Devam etmesi için bu pencere görünür olmalı." : model.onlyNew ? "Yenilere bakılıyor; bitince kendiliğinden kapanır." : "Liste sonuna kadar okunuyor. Başka işine bakabilirsin; pencereyi kapatma."
         case .empty: "Sayfa yüklendiyse yeniden dene."
-        case .saved(_, let known): (known > 0 ? "\(known) tanesi zaten vardı. " : "") + "Görseller arka planda iniyor."
+        case .saved(_, let known): model.onlyNew && known == 0 && model.nothingNew ? "Son aldığından beri eklediğin bir şey yok." : (known > 0 && !model.onlyNew ? "\(known) tanesi zaten vardı. " : "") + "Görseller arka planda iniyor."
         case .undone: "Kitaplığın önceki halinde."
         case .browsing where model.blank: model.slow ? "Beklenenden uzun sürdü; bağlantını kontrol edip yenileyebilirsin." : "İlk açılış yarım dakikayı bulabilir."
         case .browsing: model.ready ? "Yalnızca bir klasörü almak istersen önce onu aç."

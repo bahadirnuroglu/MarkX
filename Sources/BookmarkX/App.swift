@@ -40,6 +40,8 @@ struct BookmarkXApp: App {
                 Button("Tarayıcı Yer İmlerini İçe Aktar…") { store.showImport = true }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
                 Button("X Yer İşaretlerini Al…") { XBookmarks.shared.show() }
+                Button("X'ten Yenileri Getir") { XBookmarks.shared.fetchNew() }
+                    .keyboardShortcut("x", modifiers: [.command, .shift])
                 Divider()
                 Button("Paylaşılan Klasörü Aç…") { Backup.openSharedWithPanel() }
                     .keyboardShortcut("o")

@@ -183,6 +183,7 @@ struct MenuPanel: View {
             Menu {
                 Button("Yeni Kayıt (\(shortcuts.display(.bar)))") { close(); GlobalBar.shared.show() }
                 Button("Ekrandan Bölge Al (\(shortcuts.display(.screenshot)))") { close(); Screenshot.capture() }
+                Button("X'ten Yenileri Getir") { close(); XBookmarks.shared.fetchNew() }
                 Divider()
                 Button("Ayarlar…") { close(); ShortcutsWindow.show() }
                 Button("Tarayıcı Eklentisini Kur…") { close(); ExtensionHelp.install() }

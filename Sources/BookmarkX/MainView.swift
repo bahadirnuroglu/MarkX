@@ -450,6 +450,10 @@ struct MainView: View {
             .animation(.spring(response: 0.32, dampingFraction: 0.78), value: globeMode)
 
             GlassGroup(spacing: 8) {
+                // In the X folder, what the folder is for: the latest from there.
+                if let x = store.xFolder, store.folderFilter == x.id {
+                    BarButton(symbol: "arrow.clockwise", help: "X'ten yenileri getir (⌘⇧X)") { XBookmarks.shared.fetchNew() }
+                }
                 BarButton(symbol: "tray.and.arrow.down", help: "Yer imlerini içe aktar (⌘⇧I)") { store.showImport = true }
                 if let newer = settings.newerVersion {
                     BarButton(symbol: "arrow.down.circle.fill", help: "MarkX \(newer) çıktı. Güncelle…") { settings.showUpdate() }

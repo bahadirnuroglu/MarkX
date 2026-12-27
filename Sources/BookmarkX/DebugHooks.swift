@@ -60,6 +60,11 @@ enum DebugHooks {
                 XBookmarks.shared.collect()
             }
         }
+        // --x-new [html]: look for new posts, as the button does.
+        if args.contains("--x-new") {
+            let page = value(after: "--x-new").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { XBookmarks.shared.fetchNew(page: page) }
+        }
         // --x-page <html>: the X window on a stand-in page, collecting by itself.
         if let path = value(after: "--x-page"), let html = try? String(contentsOfFile: path, encoding: .utf8) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -235,6 +240,15 @@ enum DebugHooks {
                 let took = Date().timeIntervalSince(clock)
                 check("1500 posts go into their folder (\(String(format: "%.1f", took)) s)",
                       brought3.added == 1500 && store.folders.first { $0.name == "X deneme" }?.count == 1500 && took < 4)
+                // only what is new: neither what is here nor what was thrown away comes back
+                let later = [Pin(image: nil, page: URL(string: "https://x.com/cok/status/9001")!, title: "yepyeni", note: "yepyeni metin")] + many.prefix(3)
+                if let gone = store.items.first(where: { $0.url == "https://x.com/cok/status/2" }) { store.delete(gone) }
+                check("posts had before are known, deleted ones too", store.knownPosts().isSuperset(of: ["1", "2", "3"]) && !store.knownPosts().contains("9001"))
+                let big = store.lastImported
+                check("only the new post is added", store.importPosts(later, into: "X deneme", onlyNew: true).added == 1)
+                check("and taking it back forgets it", store.undoImport() == 1 && !store.knownPosts().contains("9001"))
+                store.undoDelete()
+                store.pretendImported(big)
                 check("and can be taken back at once", store.undoImport() == 1500 && store.total == had)
                 print(failures == 0 ? "ALL PASS" : "\(failures) FAILED")
                 exit(failures == 0 ? 0 : 1)

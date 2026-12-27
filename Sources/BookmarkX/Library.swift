@@ -578,13 +578,58 @@ final class LibraryStore: ObservableObject {
 
     /// Posts read from X go straight in, into a folder of their own: they were asked for with a button
     /// already. (Left waiting in the floating bar for a Return, they were lost sight of.)
-    func importPosts(_ pins: [Pin], into name: String) -> (added: Int, known: Int, folder: String?) {
-        add(.collection(pins, source: name), keywords: [name])
+    /// `onlyNew`: what was had before stays as it is, whether it was moved to another folder or deleted.
+    func importPosts(_ given: [Pin], into name: String, onlyNew: Bool = false) -> (added: Int, known: Int, folder: String?) {
+        var pins = given
+        if onlyNew {
+            try? db.exec("CREATE TABLE IF NOT EXISTS imported_sources(src TEXT PRIMARY KEY, item_id TEXT)")
+            let had = Set((try? db.query("SELECT src FROM imported_sources") { $0.string(0) ?? "" }) ?? [])
+            pins = given.filter { !had.contains(($0.image ?? $0.page)?.absoluteString ?? "") }
+        }
+        try? db.exec("CREATE TABLE IF NOT EXISTS x_seen(post TEXT PRIMARY KEY)")
+        try? db.exec("BEGIN")
+        for post in Set(given.compactMap { $0.page.flatMap(Self.post) }) { try? db.run("INSERT OR IGNORE INTO x_seen(post) VALUES(?)", [post]) }
+        try? db.exec("COMMIT")
+        // The folder it was put in last time, whatever that is called now.
+        let mine = UserDefaults.standard.string(forKey: Self.xFolderKey).flatMap { id in folders.first { $0.id == id } }
+        let usual = name == Self.xFolderName
+        guard !pins.isEmpty else { lastImported = []; return (0, given.count, usual ? mine?.id : nil) }
+        let folder = usual && mine != nil ? mine : createFolder(name)
+        add(.collection(pins, source: name), keywords: [folder?.name ?? name])
         let added = lastAddedIDs, known = lastKnownIDs
-        let folder = createFolder(name)
-        if let folder { setFolder(folder.id, contains: true, for: added + known) }
+        if let folder {
+            setFolder(folder.id, contains: true, for: added + known)
+            if usual, !AppSettings.testing { UserDefaults.standard.set(folder.id, forKey: Self.xFolderKey) }
+        }
         lastImported = added
         return (added.count, known.count, folder?.id)
+    }
+
+    /// (For the self-test, which takes back an import that was not the last.)
+    func pretendImported(_ ids: [Item.ID]) { lastImported = ids }
+
+    static let xFolderName = "X yer işaretleri"
+    private static let xFolderKey = "x.folder"
+
+    /// The folder X bookmarks go to, if there is one.
+    var xFolder: Folder? {
+        let id = UserDefaults.standard.string(forKey: Self.xFolderKey)
+        return folders.first { $0.id == id } ?? folders.first { $0.name == Self.xFolderName }
+    }
+
+    /// The number of a post, from its address.
+    nonisolated static func post(_ url: URL) -> String? {
+        guard let host = url.host, host.hasSuffix("x.com") || host.hasSuffix("twitter.com") else { return nil }
+        let parts = url.pathComponents
+        guard let at = parts.firstIndex(of: "status"), parts.count > at + 1, parts[at + 1].allSatisfy(\.isNumber) else { return nil }
+        return parts[at + 1]
+    }
+
+    /// Every X post that is here or has been.
+    func knownPosts() -> Set<String> {
+        try? db.exec("CREATE TABLE IF NOT EXISTS x_seen(post TEXT PRIMARY KEY)")
+        let seen = (try? db.query("SELECT post FROM x_seen") { $0.string(0) ?? "" }) ?? []
+        return Set(seen).union(all.compactMap { $0.url.flatMap(URL.init(string:)).flatMap(Self.post) })
     }
 
     /// Takes the last bookmark import back. Returns how many links were removed.
@@ -598,6 +643,9 @@ final class LibraryStore: ObservableObject {
             if let thumb = byID[id]?.thumbName { try? FileManager.default.removeItem(at: thumbsDir.appending(path: thumb)) }
             if let file = byID[id]?.fileName { try? FileManager.default.removeItem(at: filesDir.appending(path: file)) }
             forgetDownload(id)
+            // Taken back is not the same as thrown away: these may be asked for again.
+            try? db.run("DELETE FROM imported_sources WHERE item_id = ?", [id])
+            if let post = byID[id]?.url.flatMap(URL.init(string:)).flatMap(Self.post) { try? db.run("DELETE FROM x_seen WHERE post = ?", [post]) }
             try? db.run("DELETE FROM items WHERE id = ?", [id])
             try? db.run("DELETE FROM items_fts WHERE id = ?", [id])
             try? db.run("DELETE FROM item_folders WHERE item_id = ?", [id])

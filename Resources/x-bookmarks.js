@@ -6,6 +6,16 @@
   const run = (window.__markxCollecting = { stop: false });
   const tell = (message) => window.webkit.messageHandlers.markx.postMessage(message);
   const posts = new Map();
+  // Asked only for what is new: the posts MarkX has had before. The list is newest first, so a good run
+  // of those means the rest is known too. (One or two among new ones prove nothing.)
+  const had = new Set(window.__markxKnown || []);
+  delete window.__markxKnown;
+  const caughtUp = () => {
+    if (!had.size) return false;
+    let run = 0;
+    for (const id of posts.keys()) { run = had.has(id) ? run + 1 : 0; if (run >= 8) return true; }
+    return false;
+  };
 
   const picture = /^https:\/\/pbs\.twimg\.com\/(media|ext_tw_video_thumb|amplify_video_thumb|tweet_video_thumb|card_img)\//;
   const large = (src) => {
@@ -62,6 +72,7 @@
       const before = posts.size;
       scan();
       tell({ count: posts.size });
+      if (caughtUp()) break;
       const bottom = page.scrollTop + page.clientHeight >= page.scrollHeight - 8;
       still = posts.size === before && bottom ? still + 1 : 0;
       // More is still loading: be patient. Nothing is: that was the end.
@@ -73,7 +84,8 @@
     page.scrollTo(0, 0);
 
     const items = [];
-    for (const post of posts.values()) {
+    for (const [id, post] of posts) {
+      if (had.has(id)) continue;
       const note = [post.text, `${post.name || post.handle} (@${post.handle})`].filter(Boolean).join("\n\n");
       const title = (post.text.split("\n").find((line) => line.trim()) || post.name || `@${post.handle}`).trim().slice(0, 120);
       const base = { url: post.url, title, note };
@@ -84,6 +96,6 @@
     const named = document.querySelector('[role="tab"][aria-selected="true"]') || document.querySelector('[data-testid="primaryColumn"] h2');
     const heading = /\/\d+\/?$/.test(location.pathname) ? (named?.innerText || "").trim().split("\n")[0] : "";
     delete window.__markxCollecting;
-    tell({ done: true, count: posts.size, items, title: heading.slice(0, 80) });
+    tell({ done: true, count: posts.size, ids: [...posts.keys()], items, title: heading.slice(0, 80) });
   })();
 })();

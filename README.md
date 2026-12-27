@@ -28,7 +28,7 @@ Chrome, Dia, Arc, Brave ve Edge'de çalışır. En kolayı uygulamanın içinden
 
 Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **MarkX'e Kaydet**. Bir Pinterest panosunun ya da Cosmos koleksiyonunun tamamı için MarkX ikonuna sağ tık › **Bu sayfadaki tüm görselleri kaydet** (⌥⇧A).
 
-**X yer işaretleri** için eklenti gerekmez: **Dosya › X Yer İşaretlerini Al…**, açılan pencerede X'e bir kez giriş yap ve **Yer İşaretlerini Al**'a bas. Liste sonuna kadar okunur; görselli gönderiler görselleriyle, yalnızca yazı olanlar metniyle gelir. Bir yer işareti klasörünü açıp alırsan klasör adıyla gelir. Yeniden yaparsan yalnızca yeniler eklenir.
+**X yer işaretleri** için eklenti gerekmez: **Dosya › X Yer İşaretlerini Al…**, açılan pencerede X'e bir kez giriş yap ve **Yer İşaretlerini Al**'a bas. Liste sonuna kadar okunur; görselli gönderiler görselleriyle, yalnızca yazı olanlar metniyle gelir. Bir yer işareti klasörünü açıp alırsan klasör adıyla gelir. Sonrasında **X'ten Yenileri Getir** (⌘⇧X) yeter: telefonda yer işaretine eklediklerini birkaç saniyede alır, bildiklerine gelince durur.
 
 Herkese açık bir Pinterest panosu ya da profili için eklenti de gerekmez: linkini çubuğa yapıştır, Enter.
 
