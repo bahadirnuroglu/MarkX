@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -218,6 +219,13 @@ enum Links {
             guard let url = match.url, url.scheme == "http" || url.scheme == "https" else { return nil }
             return (match.range, url)
         }
+    }
+
+    /// To the browser. The viewer's test only says where it would have gone.
+    @discardableResult
+    static func open(_ url: URL) -> Bool {
+        if CommandLine.arguments.contains("--probe-viewer") { print("opens", url.absoluteString); return true }
+        return NSWorkspace.shared.open(url)
     }
 
     static func find(in text: String) -> [URL] {

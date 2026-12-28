@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// One feel for everything you can point at or press: nothing snaps, it eases.
@@ -37,4 +38,9 @@ private struct HoverLift: ViewModifier {
 
 extension View {
     func hoverLift(scale: Double = 1.04) -> some View { modifier(HoverLift(scale: scale)) }
+}
+
+extension NSWindow {
+    /// The library itself, not the guide, the settings or the X page, whose keys are their own.
+    var isLibrary: Bool { identifier?.rawValue.hasPrefix("main") == true }
 }

@@ -308,7 +308,7 @@ struct MainView: View {
     private func installKeys() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let window = event.window, !(window is NSPanel), window.attachedSheet == nil, selectedID == nil else { return event }
+            guard let window = event.window, window.isLibrary, window.attachedSheet == nil, selectedID == nil else { return event }
             let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
             if command, event.keyCode == 0, bar.text.isEmpty, !store.items.isEmpty {
                 selection = Set(store.items.map(\.id))
@@ -334,6 +334,13 @@ struct MainView: View {
                     return nil
                 default: break
                 }
+            }
+            // Esc ends here. Let through with nothing left to undo, macOS takes it as "leave full screen", and
+            // one press too many after closing a card shrank the whole window.
+            if event.keyCode == 53 {
+                if (window.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
+                bar.escape()
+                return nil
             }
             return event
         }
@@ -804,10 +811,10 @@ struct GlassGroup<Content: View>: View {
     }
 }
 
-/// The MARKX logotype, drawn from the bundled artwork so the letterforms stay exact.
+/// The SAVEX logotype, drawn from the bundled artwork so the letterforms stay exact.
 struct Wordmark: View {
     private static let image: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "markx-wordmark-white", withExtension: "svg"),
+        guard let url = Bundle.main.url(forResource: "savex-wordmark-white", withExtension: "svg"),
               let image = NSImage(contentsOf: url) else { return nil }
         image.isTemplate = true
         return image
@@ -817,7 +824,7 @@ struct Wordmark: View {
         if let image = Self.image {
             Image(nsImage: image).resizable().scaledToFit().foregroundStyle(.white)
         } else {
-            Text("MARKX").font(.system(size: 14, weight: .heavy)).fixedSize()
+            Text("SAVEX").font(.system(size: 14, weight: .heavy)).fixedSize()
         }
     }
 }

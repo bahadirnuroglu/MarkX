@@ -326,6 +326,18 @@ enum DebugHooks {
                 if let url = URL(string: String(link)) { LibraryStore.shared.add(.url(url), keywords: ["deneme"]) }
             }
         }
+        // --probe-focus <dir>: put the keyboard in each text field in turn, with a picture before and after,
+        // to see that nothing moves. --probe-esc [full]: open the first card, press esc three times, and say
+        // what became of the window after each. --probe-viewer: ⌘↵ and clicks in and around an open card.
+        if let dir = value(after: "--probe-focus") {
+            Task { @MainActor in try? await Task.sleep(for: .seconds(3)); await probeFocus(into: dir); exit(0) }
+        }
+        if args.contains("--probe-viewer") {
+            Task { @MainActor in try? await Task.sleep(for: .seconds(3)); await probeViewer(); exit(0) }
+        }
+        if args.contains("--probe-esc") {
+            Task { @MainActor in try? await Task.sleep(for: .seconds(3)); await probeEsc(full: args.contains("full")); exit(0) }
+        }
         // --ask-folder: put up the new-folder question the way the floating bar does, to look at it.
         if args.contains("--ask-folder") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -348,6 +360,103 @@ enum DebugHooks {
                     NSApp.terminate(nil)
                 }
             }
+        }
+    }
+
+    private static var library: NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue.contains("main") == true }
+    }
+
+    private static func probeFocus(into dir: String) async {
+        guard let window = library, let content = window.contentView else { return print("no window") }
+        func fields(_ view: NSView) -> [NSView] {
+            let own = (view as? NSTextField)?.isEditable == true || (view as? NSTextView)?.isEditable == true
+            return own ? [view] : view.subviews.flatMap(fields)
+        }
+        func picture(_ name: String) async {
+            try? await Task.sleep(for: .seconds(0.9))
+            let shot = Process()
+            shot.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            shot.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", "\(dir)/\(name).png"]
+            try? shot.run()
+            shot.waitUntilExit()
+        }
+        for (i, field) in fields(content).enumerated() {
+            window.makeFirstResponder(nil)
+            await picture("\(i)-off")
+            let frame = field.convert(field.bounds, to: nil)
+            print(i, (field as? NSTextField)?.placeholderString ?? "-", Int(frame.minX), Int(window.frame.height - frame.maxY), Int(frame.width), frame.height)
+            window.makeFirstResponder(field)
+            await picture("\(i)-on")
+        }
+    }
+
+    /// Whether a card is open: the viewer has the title field in it.
+    private static var viewerIsOpen: Bool {
+        func has(_ view: NSView) -> Bool { (view as? NSTextField)?.placeholderString == "Başlık ekle" || view.subviews.contains(where: has) }
+        return library?.contentView.map(has) ?? false
+    }
+
+    private static func probeViewer() async {
+        guard let window = library else { return print("no window") }
+        let size = window.frame.size
+        if CommandLine.arguments.contains("front") {
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            try? await Task.sleep(for: .seconds(0.6))
+        }
+        print("key:", window.isKeyWindow, "active:", NSApp.isActive, "size:", size)
+        func open(_ item: Item?) async { LibraryStore.shared.openRequest = item?.id; try? await Task.sleep(for: .seconds(1)) }
+        func click(_ name: String, _ x: Double, _ y: Double) async {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let press = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: size.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(press, atStart: false) }
+                try? await Task.sleep(for: .seconds(0.08))
+            }
+            try? await Task.sleep(for: .seconds(0.9))
+            print(name, "-> open:", viewerIsOpen)
+        }
+        let picture = LibraryStore.shared.items.first { $0.kind == .image }, link = LibraryStore.shared.items.first { $0.kind == .link }
+        await open(link)
+        print("link open:", viewerIsOpen)
+        if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+                                      isARepeat: false, keyCode: 36) { NSApp.postEvent(key, atStart: false) }
+        try? await Task.sleep(for: .seconds(0.5))
+        await click("tag, top left", 90, 47)
+        await click("panel ground", size.width - 180, size.height - 80)
+        await click("empty, left of the picture", 60, size.height / 2)
+        await open(picture)
+        await click("the picture", (size.width - 340) / 2, size.height / 2)
+        await click("header, between", size.width / 2, 47)
+        await open(picture)
+        await click("empty, bottom edge", size.width / 2, size.height - 8)
+        await open(picture)
+        if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                      isARepeat: false, keyCode: 53) { NSApp.postEvent(key, atStart: false) }
+        try? await Task.sleep(for: .seconds(0.9))
+        print("esc -> open:", viewerIsOpen)
+    }
+
+    private static func probeEsc(full: Bool) async {
+        guard let window = library else { return print("no window") }
+        func say(_ what: String) { print(what, "full:", window.styleMask.contains(.fullScreen), "frame:", window.frame, "focus:", type(of: window.firstResponder as Any), window.firstResponder.map { "\(type(of: $0))" } ?? "-") }
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        if full { window.toggleFullScreen(nil); try? await Task.sleep(for: .seconds(2.5)) }
+        say("start")
+        LibraryStore.shared.openRequest = LibraryStore.shared.items.first?.id
+        try? await Task.sleep(for: .seconds(1.2))
+        say("open")
+        for n in 1...3 {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let key = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                                              isARepeat: false, keyCode: 53) { NSApp.postEvent(key, atStart: false) }
+            }
+            try? await Task.sleep(for: .seconds(1.5))
+            say("esc \(n)")
         }
     }
 

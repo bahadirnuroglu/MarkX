@@ -43,13 +43,12 @@ struct DetailView: View {
             header
             HStack(alignment: .top, spacing: 20) {
                 preview
+                    // Only the thing itself takes the click and the drag; the empty part around it is
+                    // outside, and a click there closes the viewer.
+                    .modifier(Held(item: item))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .offset(x: settled ? 0 : Double(arrival) * 56)
                     .scaleEffect(settled || arrival != 0 ? 1 : 1.04)
-                    .contentShape(Rectangle())
-                    .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
-                    // Out to another app: the file itself, or the link.
-                    .onDrag { ItemActions.dragProvider(for: item) }
                     // In: a picture dropped on a link becomes what the link shows.
                     .onDrop(of: item.kind == .link ? [.fileURL, .image, .url] : [], isTargeted: $coverTarget) { providers in
                         guard let provider = providers.first else { return false }
@@ -71,6 +70,7 @@ struct DetailView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, 24)
         }
+        .background(Color.clear.contentShape(Rectangle()).ignoresSafeArea().onTapGesture(perform: onClose))
         .onAppear {
             withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { settled = true }
             title = item.title
@@ -92,16 +92,16 @@ struct DetailView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: item.kind.symbol).font(.system(size: 12, weight: .semibold))
-                Text(item.kind.singular).font(.system(size: 13, weight: .semibold))
-                if let host = item.host {
-                    Text("· \(host)").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
-                }
+            // What it is and where it is from. With an address behind it, it is the way there.
+            if let link = item.url.flatMap(URL.init(string:)) {
+                Button { Links.open(link) } label: { kindTag(opens: true) }
+                    .buttonStyle(.pressable)
+                    .hoverLift(scale: 1.03)
+                    .help("\(link.absoluteString)\nTarayıcıda aç (⌘↵)")
+                    .accessibilityLabel("\(item.host ?? "Link"), tarayıcıda aç")
+            } else {
+                kindTag(opens: false)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 38)
-            .pane(in: Capsule())
 
             Spacer()
 
@@ -136,6 +136,23 @@ struct DetailView: View {
         .padding(.horizontal, 24)
         .padding(.top, 6)
         .padding(.bottom, 18)
+    }
+
+    private func kindTag(opens: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: item.kind.symbol).font(.system(size: 12, weight: .semibold))
+            Text(item.kind.singular).font(.system(size: 13, weight: .semibold))
+            if let host = item.host {
+                Text("· \(host)").font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            if opens {
+                Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 38)
+        .pane(in: Capsule())
+        .contentShape(Capsule())
     }
 
     // MARK: Preview
@@ -212,7 +229,7 @@ struct DetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("Başlık ekle", text: $title, axis: .vertical)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))   // 16 jumps a point on focus, see CommandBar
                         .lineLimit(1...3)
                         .onSubmit(commit)
                     Text(metaLine)
@@ -394,6 +411,9 @@ struct DetailView: View {
         }
         .scrollIndicators(.never)
         .pane(in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+        // A click on the panel's own ground leaves the field being typed in; it does not close anything.
+        .contentShape(Rectangle())
+        .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
     }
 
     /// What a link shows. Sites often give every page the same banner; this is where that is put right.
@@ -517,7 +537,8 @@ struct DetailView: View {
         HStack(spacing: 8) {
             if let link {
                 // With a file of its own, the link is where it came from, and the button says so.
-                ActionButton(title: file == nil ? "Aç" : "Kaynağı aç", symbol: "arrow.up.right", primary: true) { NSWorkspace.shared.open(link) }
+                ActionButton(title: file == nil ? "Aç" : "Kaynağı aç", symbol: "arrow.up.right", primary: true) { Links.open(link) }
+                    .help("Tarayıcıda aç (⌘↵)")
                 if let file, item.kind != .link {
                     ActionButton(title: item.kind == .image ? "Görseli kopyala" : "Kopyala", symbol: "doc.on.doc") {
                         ItemActions.copy(file: file, asImage: item.kind == .image)
@@ -529,7 +550,7 @@ struct DetailView: View {
                 ActionButton(title: "Kopyala", symbol: "doc.on.doc", primary: true) {
                     ItemActions.copy(file: file, asImage: item.kind == .image)
                 }
-                ActionButton(title: "Aç", symbol: "arrow.up.right") { NSWorkspace.shared.open(file) }
+                ActionButton(title: "Aç", symbol: "arrow.up.right") { Links.open(file) }
             } else if item.kind == .note {
                 ActionButton(title: "Notu kopyala", symbol: "doc.on.doc", primary: true) { ItemActions.copy(string: item.note) }
             }
@@ -600,15 +621,25 @@ struct DetailView: View {
         if updated != item { store.update(updated) }
     }
 
+    /// ⌘↵: to the page it came from; without one, the file itself, or the first address in a note.
+    private func open() -> Bool {
+        let typed = item.kind == .link ? nil : TextFold.detectURL(source)
+        guard let target = typed ?? item.url.flatMap(URL.init(string:)) ?? store.fileURL(item) ?? Links.find(in: note).first else { return false }
+        commit()
+        return Links.open(target)
+    }
+
     /// ← → and esc act on the viewer unless the user is typing in a field.
     private func installKeys() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard let window = NSApp.keyWindow, window === event.window, !(window is NSPanel) else { return event }
+            guard let window = event.window, window.isLibrary, window.attachedSheet == nil else { return event }
             let typing = window.firstResponder is NSTextView
             switch event.keyCode {
             case 53: // esc
                 if typing { window.makeFirstResponder(nil) } else { onClose() }
                 return nil
+            case 36 where event.modifierFlags.contains(.command), 76 where event.modifierFlags.contains(.command): // ⌘↵
+                return open() ? nil : event
             case 51 where !typing && event.modifierFlags.contains(.command): // ⌘⌫
                 store.delete(item)
                 return nil
@@ -624,6 +655,20 @@ struct DetailView: View {
     }
 }
 
+
+/// The thing being looked at: a click leaves the text fields, a drag takes it to another app (the file itself, or
+/// the link). A note is left alone, since both belong to its text.
+private struct Held: ViewModifier {
+    let item: Item
+    func body(content: Content) -> some View {
+        if item.kind == .note { content } else {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
+                .onDrag { ItemActions.dragProvider(for: item) }
+        }
+    }
+}
 
 private struct HeaderButton: View {
     let symbol: String
@@ -725,7 +770,7 @@ private struct LinkChip: View {
     let url: URL
 
     var body: some View {
-        Button { NSWorkspace.shared.open(url) } label: {
+        Button { Links.open(url) } label: {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
                 Text(Links.short(url)).font(.system(size: 12, weight: .medium)).lineLimit(1).truncationMode(.middle)

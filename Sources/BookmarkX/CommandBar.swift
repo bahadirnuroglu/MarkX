@@ -501,7 +501,8 @@ struct CommandBarView: View {
                 .frame(width: 22)
             TextField(placeholder, text: $model.text)
                 .textFieldStyle(.plain)
-                .font(.system(size: 16))
+                // Not 16: at that size macOS draws the text a point higher once the field has the keyboard.
+                .font(.system(size: 17))
                 .focused($focused)
                 .onExitCommand { if let onClose { onClose() } else { model.escape() } }
                 .onSubmit { model.submit() }

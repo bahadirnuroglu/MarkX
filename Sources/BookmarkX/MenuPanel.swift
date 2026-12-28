@@ -69,7 +69,7 @@ struct MenuPanel: View {
             Image(systemName: "magnifyingglass").font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
             TextField("Kütüphanende ara", text: $query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 15))
+                .font(.system(size: 14))
                 .focused($searching)
                 .onSubmit { if results.indices.contains(cursor) { open(results[cursor]) } }
                 .onKeyPress(.downArrow) { move(searchingNow ? 1 : Self.columns); return .handled }
