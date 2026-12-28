@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// The guide: everything MarkX does, one short section each, in the order you would meet it.
+/// The guide: on the left what you might want to do, on the right how, one page each.
 /// Opened from the Help menu. The shortcuts it names are the ones set right now.
 @MainActor
 enum GuideWindow {
@@ -9,16 +9,17 @@ enum GuideWindow {
 
     static func show() {
         if window == nil {
-            let fresh = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 720),
+            let fresh = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 780),
                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
             fresh.title = "MarkX Rehberi"
             fresh.titlebarAppearsTransparent = true
+            fresh.titleVisibility = .hidden
             fresh.isReleasedWhenClosed = false
             fresh.backgroundColor = NSColor(white: 0.09, alpha: 1)
-            fresh.contentMinSize = NSSize(width: 480, height: 420)
+            fresh.contentMinSize = NSSize(width: 720, height: 460)
             fresh.contentViewController = NSHostingController(rootView: GuideView().preferredColorScheme(.dark))
-            fresh.setContentSize(NSSize(width: 620, height: 720))
+            fresh.setContentSize(NSSize(width: 860, height: 780))
             fresh.center()
             window = fresh
         }
@@ -27,167 +28,318 @@ enum GuideWindow {
     }
 }
 
-private struct GuideSection: Identifiable {
+/// One thing you might want to do, on one page: a picture, a sentence, the steps, and what else there is to
+/// know as short lines with their keys beside them.
+private struct GuideTopic: Identifiable {
+    struct Line: Hashable {
+        let text: String
+        var keys: String?
+        init(_ text: String, _ keys: String? = nil) { (self.text, self.keys) = (text, keys) }
+    }
+
+    let id: String
     let symbol: String
     let title: String
-    let lines: [String]
-    var id: String { title }
+    let lead: String
+    var picture: GuidePicture?
+    var steps: [String] = []
+    var lines: [Line] = []
+    var tables: [(title: String, lines: [Line])] = []
+    /// Goes straight to the thing itself.
+    var act: (title: String, run: @MainActor () -> Void)?
+
+    func matches(_ words: [String]) -> Bool {
+        let all = TextFold.fold(([title, lead] + steps + lines.map(\.text) + tables.flatMap { [$0.title] + $0.lines.map(\.text) }).joined(separator: " "))
+        return words.allSatisfy { all.contains($0) }
+    }
 }
 
-/// Which small drawing of the interface goes with a section.
-private enum GuidePicture: Int {
-    case save, anywhere, find, folders, views, open, source, many, words, browser, backup, share, update, data
+/// Which small drawing of the interface goes with a topic.
+private enum GuidePicture {
+    case save, find, folders, views, open, source, many, words, menu, x, backup, share, update, data
 }
 
 struct GuideView: View {
     @ObservedObject private var shortcuts = Shortcuts.shared
+    @State private var chosen = CommandLine.arguments.firstIndex(of: "--guide").flatMap { CommandLine.arguments.dropFirst($0 + 1).first } ?? "save"
+    @State private var search = UserDefaults.standard.string(forKey: "guide-search") ?? "" // -guide-search <words>, to check it
 
-    private var sections: [GuideSection] {
+    private var groups: [(title: String, topics: [GuideTopic])] {
         [
-            GuideSection(symbol: "plus.circle", title: "Kaydetmek", lines: [
-                "Alttaki çubuğa link yapıştır, görsel ya da dosya bırak, ya da ⌘V ile yapıştır.",
-                "En az bir anahtar kelime yaz ve ↵ ile kaydet. Kayıt o kelimeyle bulunur.",
-                "Birden çok şeyi art arda ekleyebilirsin; yazdığın kelimeler hepsine yazılır.",
-                "⌘↵ yazdığın metni not olarak kaydeder.",
-                "Aynı link ya da aynı görsel ikinci kez eklenirse kopya oluşmaz; yeni kelimeler var olan kayda eklenir.",
+            ("Başla", [
+                GuideTopic(id: "save", symbol: "plus", title: "Kaydet",
+                           lead: "Bir link ya da görsel, yanına bir kelime. Hepsi bu.", picture: .save,
+                           steps: ["Çubuğa link yapıştır ya da görsel, dosya bırak.", "Onu sonra hangi kelimeyle arayacaksan yaz.", "↵ ile kaydet."],
+                           lines: [.init("Yazdığın metni not olarak kaydet", "⌘↵"),
+                                   .init("Birden çok şey ekleyebilirsin; kelime hepsine yazılır."),
+                                   .init("Aynı şeyi ikinci kez eklersen kopya oluşmaz.")]),
+                GuideTopic(id: "find", symbol: "magnifyingglass", title: "Bul",
+                           lead: "Aynı çubuğa yaz, sonuçlar yazdıkça gelir.", picture: .find,
+                           lines: [.init("Aramaya geç", "⌘K"), .init("İlk sonucu aç", "↵"),
+                                   .init("Renk adı da olur: mavi, kırmızı, siyah."),
+                                   .init("Görselin içindeki yazı da aranır."),
+                                   .init("Üstteki Linkler, Görseller ve Notlar tek tıkla süzer.")]),
+                GuideTopic(id: "anywhere", symbol: "keyboard", title: "Her yerden kaydet",
+                           lead: "MarkX'in penceresi kapalıyken de, hangi uygulamada olursan ol.", picture: .menu,
+                           lines: [.init("Çubuğu aç", shortcuts.display(.bar)), .init("Kopyaladığını kaydet", shortcuts.display(.clipboard)),
+                                   .init("Ekrandan bir bölge al", shortcuts.display(.screenshot)),
+                                   .init("Finder'da ve çoğu uygulamada: sağ tık › MarkX'e Kaydet.")],
+                           act: ("Kısayolları değiştir", { ShortcutsWindow.show() })),
             ]),
-            GuideSection(symbol: "keyboard", title: "Her yerden, uygulamaya girmeden", lines: [
-                "\(shortcuts.display(.bar)) hangi uygulamada olursan ol çubuğu açar.",
-                "\(shortcuts.display(.clipboard)) çubuğu, kopyaladığın şeyle birlikte açar.",
-                "\(shortcuts.display(.screenshot)) ekrandan bir bölge seçtirir; seçtiğin bölge çubuğa düşer.",
-                "Çubukta klasör seçebilir, yeni klasör açabilirsin; soru bulunduğun ekranda çıkar.",
-                "Menü çubuğundaki MarkX simgesi son eklenenleri ve hızlı aramayı gösterir.",
-                "Kısayolları Ayarlar'dan (⌘,) değiştirebilirsin.",
+            ("Düzenle", [
+                GuideTopic(id: "folders", symbol: "folder", title: "Klasörler",
+                           lead: "İsteğe bağlı. Klasörsüz kayıtlar da kelimeyle bulunur.", picture: .folders,
+                           lines: [.init("Yeni klasör: sekmelerin sonundaki +."),
+                                   .init("Adını değiştirmek, paylaşmak, silmek: sekmeye sağ tık."),
+                                   .init("Bir kayıt birden çok klasörde durabilir."),
+                                   .init("Klasörü silmek içindeki kayıtları silmez.")]),
+                GuideTopic(id: "open", symbol: "rectangle.portrait", title: "Kaydı aç ve düzenle",
+                           lead: "Karta tıkla. Yaptığın değişiklik kendiliğinden kaydedilir.", picture: .open,
+                           lines: [.init("Önceki, sonraki", "←→"), .init("Kapat", "esc"), .init("Sil", "⌘⌫"),
+                                   .init("Görseli ya da linki başka bir uygulamaya sürükleyebilirsin.")]),
+                GuideTopic(id: "source", symbol: "link", title: "Kaynak ve önizleme",
+                           lead: "Görselin nereden geldiğini ve linkin nasıl göründüğünü sen belirlersin.", picture: .source,
+                           lines: [.init("Kaydederken: görselle birlikte linkini de yapıştır."),
+                                   .init("Sonradan: kaydı aç, Kaynak satırına linki yapıştır."),
+                                   .init("Linkin görselini değiştirmek: Önizleme › Değiştir, ya da üstüne bir görsel bırak.")]),
+                GuideTopic(id: "many", symbol: "checkmark.circle", title: "Birden çok kayıt",
+                           lead: "Seç; altta klasör, kelime ve sil çıkar.", picture: .many,
+                           lines: [.init("Seçime ekle ya da çıkar", "⌘tık"), .init("Aradakileri seç", "⇧tık"), .init("Hepsini seç", "⌘A"),
+                                   .init("Silmeyi geri al (birkaç saniye içinde)", "⌘Z")]),
+                GuideTopic(id: "words", symbol: "tag", title: "Kelimeleri toparla",
+                           lead: "Bütün kelimelerin tek yerde. Birini değiştirince her kayıtta değişir.", picture: .words,
+                           lines: [.init("Kelimeleri aç", "⌘⇧K"), .init("Var olan bir kelimenin adını verirsen ikisi birleşir.")],
+                           act: ("Kelimeleri aç", { KeywordsWindow.show() })),
+                GuideTopic(id: "views", symbol: "square.grid.2x2", title: "Izgara ve küre",
+                           lead: "Sağ üstteki iki düğme görünümü değiştirir.", picture: .views,
+                           lines: [.init("Yaklaş, uzaklaş", "⌘kaydır"), .init("Kürede yana git", "⇧kaydır"),
+                                   .init("Kürede en yeni kayıt ortadadır, eskiler çevresine yayılır.")]),
             ]),
-            GuideSection(symbol: "magnifyingglass", title: "Bulmak", lines: [
-                "Çubuğa yaz: anahtar kelime, başlık, site adı, not ve görselin içindeki yazı aranır.",
-                "Renk adıyla da bulursun: “mavi”, “kırmızı”, “siyah”.",
-                "⌘K imleci aramaya getirir; ↵ ilk sonucu açar.",
-                "Üstteki tür sayaçları (bağlantılar, görseller, notlar…) tek tıkla süzer; aynı tık süzmeyi kaldırır.",
+            ("Başka yerden al", [
+                GuideTopic(id: "x", symbol: "bookmark", title: "X yer işaretleri",
+                           lead: "Telefonda işaretle, Mac'te tek tuşla al.", picture: .x,
+                           steps: ["İlk seferde Dosya › X Yer İşaretlerini Al'ı aç ve X'e giriş yap.", "Yer İşaretlerini Al'a bas; hepsi bir klasöre gelir.", "Sonra her defasında ⌘⇧X yeter: yalnızca yenileri alır."],
+                           lines: [.init("Yenileri getirirken, MarkX'ten sildiklerin geri gelmez.")],
+                           act: ("X yer işaretlerini al", { XBookmarks.shared.show() })),
+                GuideTopic(id: "import", symbol: "tray.and.arrow.down", title: "Tarayıcı ve Pinterest",
+                           lead: "Var olan yer imlerini ve panolarını bir kerede taşı.",
+                           lines: [.init("Tarayıcı yer imlerini al", "⌘⇧I"), .init("Pinterest: herkese açık panonun linkini çubuğa yapıştır; kendi klasörüyle gelir."),
+                                   .init("Beğenmezsen içe aktarma toptan geri alınır.")],
+                           act: ("Yer imlerini içe aktar", { AppActions.showLibrary(); LibraryStore.shared.showImport = true })),
             ]),
-            GuideSection(symbol: "folder", title: "Klasörler", lines: [
-                "Klasör isteğe bağlıdır; kayıtlar klasörsüz de bulunur.",
-                "Bir kayıt birden fazla klasörde durabilir.",
-                "Klasörler üstte sekme olarak durur; sığmayınca sekmeleri fareyle yana çekebilirsin.",
-                "Sekmeye sağ tık: yeniden adlandır, paylaş ya da sil. Klasörü silmek içindeki kayıtları silmez.",
+            ("Sakla ve paylaş", [
+                GuideTopic(id: "backup", symbol: "externaldrive", title: "Yedek ve yeni Mac",
+                           lead: "Bütün kitaplık tek bir dosyaya sığar.", picture: .backup,
+                           steps: ["Eski Mac'te Dosya › Kütüphaneyi Yedekle.", "Çıkan .markx dosyasını yeni Mac'e taşı (AirDrop, disk).", "Yeni Mac'te MarkX'i kur, dosyayı penceresine bırak."],
+                           lines: [.init("Yedekle", "⌘⇧E"), .init("Görseller, klasörler, kelimeler, notlar ve tarihler birebir gelir."),
+                                   .init("Kısayol gibi kişisel ayarlar taşınmaz."), .init("Ayarlar'da haftalık yedeği açık tut.")],
+                           act: ("Ayarları aç", { ShortcutsWindow.show() })),
+                GuideTopic(id: "share", symbol: "square.and.arrow.up", title: "Klasörü paylaş",
+                           lead: "Klasör tek dosya olur; alan kişi istediklerini seçip ekler.", picture: .share,
+                           steps: ["Klasör sekmesine sağ tık › Klasörü Paylaş.", "Dosyayı gönder.", "Alan kişi onu MarkX penceresine bırakır."],
+                           lines: [.init("Gelen dosyayı aç", "⌘O")]),
+                GuideTopic(id: "data", symbol: "lock", title: "Verilerin ve güncelleme",
+                           lead: "Her şey bu Mac'te durur. Bulut yok, hesap yok.", picture: .data,
+                           lines: [.init("Yeni sürüm çıkınca çubuğun üstünde haber verilir."), .init("Güncelle'ye basman yeter; kayıtlarına dokunulmaz.")]),
             ]),
-            GuideSection(symbol: "square.grid.2x2", title: "Izgara ve küre", lines: [
-                "Sağ üstteki iki düğme görünümü değiştirir.",
-                "Izgarada kart boyutunu sürgüyle ya da ⌘ + kaydırmayla ayarlarsın.",
-                "Kürede sürükleyerek ya da kaydırarak döndürür, ⌘ + kaydırmayla yaklaşıp uzaklaşırsın. ⇧ + kaydırma yana döndürür.",
-                "Küre kayıt ekledikçe dolar: en yeni kayıt ortada, öncekiler çevresine yayılır.",
-            ]),
-            GuideSection(symbol: "rectangle.portrait.on.rectangle.portrait", title: "Bir kaydı açmak", lines: [
-                "Karta tıkla. ← → önceki ve sonraki kayda geçer, esc kapatır, ⌘⌫ siler.",
-                "Başlığı, kelimeleri, klasörü ve notu orada düzenlersin; kapatınca kaydedilir.",
-                "Nota yazdığın adresler tıklanır link olur.",
-                "Görseli ya da linki başka bir uygulamaya sürükleyip bırakabilirsin (ızgaradan ve bu ekrandan).",
-            ]),
-            GuideSection(symbol: "link", title: "Kaynak linki ve önizleme", lines: [
-                "Bir görseli nereden aldığını saklamak için çubuğa görselle birlikte linkini de yapıştır: link ayrı kayıt olmaz, görselin kaynağı olur.",
-                "Sonradan eklemek için kaydı aç, “Kaynak” satırına linki yapıştır.",
-                "Bir site her sayfasına aynı tanıtım görselini veriyorsa MarkX onun yerine sayfanın kendi görüntüsünü alır.",
-                "Linkin önizlemesini kendin de değiştirebilirsin: “Önizleme → Değiştir”, üstüne görsel bırakmak ya da ⌘V.",
-            ]),
-            GuideSection(symbol: "checkmark.circle", title: "Birden çok kayıtla çalışmak", lines: [
-                "⌘-tık kayıt ekler ya da çıkarır, ⇧-tık aradakileri seçer, ⌘A hepsini seçer.",
-                "Seçilenleri topluca klasöre koyabilir, kelime ekleyebilir ya da silebilirsin.",
-                "Silme birkaç saniye içinde ⌘Z ile geri alınır; sonra kalıcı olur.",
-            ]),
-            GuideSection(symbol: "tag", title: "Anahtar kelimeler", lines: [
-                "⌘⇧K bütün kelimelerini tek yerde gösterir.",
-                "Bir kelimeyi değiştirirsen her kayıtta değişir; var olan bir kelimenin adını verirsen ikisi birleşir.",
-            ]),
-            GuideSection(symbol: "globe", title: "Tarayıcıdan ve başka yerlerden", lines: [
-                "Finder'da ya da başka bir uygulamada sağ tık › MarkX'e Kaydet: dosya, link, görsel ya da seçili metin.",
-                "Dosya › X Yer İşaretlerini Al: X'e bir kez giriş yap, “Yer İşaretlerini Al”a bas. Sonrası için ⌘⇧X: telefonda ya da Mac'te yer işaretine eklediğin yenileri getirir.",
-                "Pinterest pano linkini çubuğa yapıştırırsan pinleri kendi klasörüyle gelir.",
-                "⌘⇧I tarayıcı yer imlerini içe aktarır; içe aktarma “Geri Al” ile toptan geri alınabilir.",
-            ]),
-            GuideSection(symbol: "externaldrive", title: "Yedek ve yeni Mac'e geçiş", lines: [
-                "⌘⇧E bütün kitaplığı tek bir .markx dosyasına yazar.",
-                "Dosyanın içinde her şey birebir vardır: kayıtlar, görsel ve dosyaların kendisi, önizlemeler, anahtar kelimeler, klasörler ve hangi kaydın hangi klasörde olduğu, notlar, kaynak linkleri, eklenme tarihleri.",
-                "Yeni Mac'te MarkX'i kur, sonra .markx dosyasını pencereye bırak ya da menüden “Yedekten İçe Aktar”ı seç. Zaten sende olan kayıtlar atlanır.",
-                "Taşınmayanlar yalnızca kişisel ayarlardır: kısayollar, “Mac açılınca başlat”, yedek klasörü.",
-                "Ayarlar'daki haftalık otomatik yedek açıksa elinde her zaman güncel bir .markx durur; onu başka bir diske ya da eşitlenen bir klasöre yönlendirebilirsin.",
-            ]),
-            GuideSection(symbol: "square.and.arrow.up", title: "Bir klasörü paylaşmak", lines: [
-                "Klasör sekmesine sağ tık › Klasörü Paylaş: klasör tek bir dosya olur.",
-                "Alan kişi dosyayı MarkX penceresine bırakır (ya da ⌘O), içindekilere bakar ve istediklerini kendi kitaplığına ekler.",
-            ]),
-            GuideSection(symbol: "arrow.down.circle", title: "Güncellemeler", lines: [
-                "Yeni bir sürüm çıktığında MarkX açılışta haber verir; sağ üstte de bir ok belirir.",
-                "“Güncelle” yeni sürümü indirir, yerine koyar ve MarkX'i yeniden açar. Kitaplığına dokunulmaz.",
-                "“Sonra” dersen o sürüm için bir daha sorulmaz; oktan ya da Ayarlar'dan her zaman güncelleyebilirsin.",
-            ]),
-            GuideSection(symbol: "lock", title: "Verilerin", lines: [
-                "Her şey bu Mac'te durur. Bulut yok, hesap yok, eşitleme yok.",
-                "Başka bir cihaza geçmenin yolu yukarıdaki tek dosyadır.",
+            ("Başvuru", [
+                GuideTopic(id: "keys", symbol: "command", title: "Bütün kısayollar", lead: "Tek sayfada.",
+                           tables: [
+                            ("Her uygulamada", [.init("Çubuğu aç", shortcuts.display(.bar)), .init("Kopyaladığını kaydet", shortcuts.display(.clipboard)), .init("Ekrandan bölge al", shortcuts.display(.screenshot))]),
+                            ("MarkX'te", [.init("Aramaya geç", "⌘K"), .init("Kaydet ya da ilk sonucu aç", "↵"), .init("Not olarak kaydet", "⌘↵"), .init("Kartlar arasında gez", "←→"), .init("Yaklaş, uzaklaş", "⌘kaydır"), .init("X'ten yenileri getir", "⌘⇧X"), .init("Kelimeleri aç", "⌘⇧K"), .init("Ayarlar", "⌘,"), .init("Bu rehber", "⌘?")]),
+                            ("Seçim", [.init("Ekle ya da çıkar", "⌘tık"), .init("Aradakileri seç", "⇧tık"), .init("Hepsini seç", "⌘A"), .init("Silmeyi geri al", "⌘Z")]),
+                            ("Açık kayıtta", [.init("Önceki, sonraki", "←→"), .init("Sil", "⌘⌫"), .init("Kapat", "esc")]),
+                            ("Dosya", [.init("Yedekle", "⌘⇧E"), .init("Paylaşılan dosyayı aç", "⌘O"), .init("Yer imlerini içe aktar", "⌘⇧I")]),
+                           ]),
             ]),
         ]
     }
 
-    var body: some View {
-        ScrollView {
-            page.frame(maxWidth: .infinity)
-        }
-        .scrollIndicators(.automatic)
-        .background(Color(white: 0.09))
+    private var found: [(title: String, topics: [GuideTopic])] {
+        let words = TextFold.fold(search).split(separator: " ").map(String.init)
+        guard !words.isEmpty else { return groups }
+        return groups.map { ($0.title, $0.topics.filter { $0.matches(words) }) }.filter { !$0.1.isEmpty }
     }
 
-    /// The whole guide as one tall page (also drawn to a picture by `--guide-shot`, to check it).
-    var page: some View {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("MarkX Rehberi")
-                    .font(.system(size: 26, weight: .semibold))
-                Text("Uygulamanın yaptığı her şey, sırasıyla ve kısaca.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 4)
-                    .padding(.bottom, 22)
-                ForEach(Array(sections.enumerated()), id: \.element.id) { index, section in
-                    VStack(alignment: .leading, spacing: 14) {
-                        // What it looks like, before the words about it.
-                        if let picture = GuidePicture(rawValue: index) {
-                            GuideArt(picture: picture, shortcuts: shortcuts)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 132)
-                                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.045)))
-                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07)))
-                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .accessibilityHidden(true)
-                        }
-                        HStack(alignment: .top, spacing: 14) {
-                            Image(systemName: section.symbol)
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 30)
-                                .background(Circle().fill(Color.white.opacity(0.07)))
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(section.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(height: 30)
-                                ForEach(section.lines, id: \.self) { line in
-                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                        Circle().fill(Color.white.opacity(0.3)).frame(width: 3, height: 3).offset(y: -3)
-                                        Text(line)
-                                            .font(.system(size: 13))
-                                            .foregroundStyle(.white.opacity(0.78))
-                                            .lineSpacing(3)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                            .textSelection(.enabled)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 18)
+    var body: some View {
+        let all = groups.flatMap(\.topics), shown = found.flatMap(\.topics)
+        // While searching, the page is the first match unless one of the matches was picked.
+        let topic = shown.first { $0.id == chosen } ?? shown.first ?? all[0]
+        HStack(spacing: 0) {
+            sidebar(current: topic.id)
+            Rectangle().fill(Color.white.opacity(0.07)).frame(width: 1)
+            ScrollViewReader { reader in
+                ScrollView {
+                    page(topic, next: search.isEmpty ? all.firstIndex { $0.id == topic.id }.flatMap { $0 + 1 < all.count ? all[$0 + 1] : nil } : nil)
+                        .id("page")
+                }
+                .onChange(of: topic.id) { _, _ in reader.scrollTo("page", anchor: .top) }
+            }
+        }
+        .background(Color(white: 0.09))
+        .ignoresSafeArea()
+    }
+
+    // MARK: The list
+
+    private func sidebar(current: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 7) {
+                Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                TextField("Ne yapmak istiyorsun?", text: $search).textFieldStyle(.plain).font(.system(size: 13))
+                if !search.isEmpty {
+                    Button { search = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(.secondary) }
+                        .buttonStyle(.plain).accessibilityLabel("Aramayı temizle")
                 }
             }
-            .padding(.horizontal, 30)
-            .padding(.top, 44)
-            .padding(.bottom, 30)
-            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, 10).frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.white.opacity(0.07)))
+            .padding(.horizontal, 12).padding(.top, 44).padding(.bottom, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 1) {
+                    if found.isEmpty {
+                        Text("Sonuç yok. Daha kısa bir kelime dene.").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 10).padding(.top, 12)
+                    }
+                    ForEach(found, id: \.title) { group in
+                        Text(group.title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 10).padding(.top, 14).padding(.bottom, 4)
+                        ForEach(group.topics) { topic in
+                            GuideTab(symbol: topic.symbol, title: topic.title, active: topic.id == current) { chosen = topic.id }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12).padding(.bottom, 16)
+            }
+            .scrollIndicators(.never)
+        }
+        .frame(width: 224)
+        .background(Color.white.opacity(0.02))
+    }
+
+    // MARK: A page
+
+    private func page(_ topic: GuideTopic, next: GuideTopic?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(topic.title).font(.system(size: 26, weight: .semibold))
+            Text(topic.lead).font(.system(size: 15)).foregroundStyle(.secondary).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 6)
+            if let picture = topic.picture {
+                GuideArt(picture: picture, shortcuts: shortcuts)
+                    .scaleEffect(1.12)
+                    .frame(maxWidth: .infinity).frame(height: 168)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.045)))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.07)))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
+                    .padding(.top, 20)
+            }
+            if !topic.steps.isEmpty {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(Array(topic.steps.enumerated()), id: \.offset) { index, step in
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Text("\(index + 1)").font(.system(size: 12, weight: .bold)).foregroundStyle(.black)
+                                .frame(width: 22, height: 22).background(Circle().fill(Color.white))
+                            Text(step).font(.system(size: 14)).lineSpacing(3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                        }
+                    }
+                }
+                .padding(.top, 22)
+            }
+            if !topic.lines.isEmpty { list(topic.lines).padding(.top, 22) }
+            ForEach(topic.tables, id: \.title) { table in
+                Text(table.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 14).padding(.top, 22).padding(.bottom, 8)
+                list(table.lines)
+            }
+            HStack {
+                if let act = topic.act {
+                    Button(action: act.run) {
+                        Text(act.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.black)
+                            .padding(.horizontal, 16).frame(height: 34).background(Capsule().fill(Color.white)).contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                }
+                Spacer()
+                if let next {
+                    Button { chosen = next.id } label: {
+                        HStack(spacing: 6) { Text("Sonraki: \(next.title)"); Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold)) }
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary).frame(height: 34).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 24)
+        }
+        .padding(.horizontal, 36).padding(.top, 48).padding(.bottom, 32)
+        .frame(maxWidth: 620, alignment: .leading)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Short lines in a card; where there is a key for it, the key stands at the right.
+    private func list(_ lines: [GuideTopic.Line]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                HStack(spacing: 12) {
+                    Text(line.text).font(.system(size: 13)).foregroundStyle(.white.opacity(0.88)).lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    if let keys = line.keys { GuideKeys(keys: keys) }
+                }
+                .padding(.horizontal, 14).padding(.vertical, 9).frame(minHeight: 42)
+                if index < lines.count - 1 { SettingsLine() }
+            }
+        }
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
+    }
+}
+
+private struct GuideTab: View {
+    let symbol: String, title: String
+    let active: Bool
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 16)
+                Text(title).font(.system(size: 13, weight: active ? .semibold : .regular)).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(active ? Color.black : Color.white.opacity(hover ? 0.95 : 0.75))
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(active ? Color.white : Color.white.opacity(hover ? 0.06 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// "⌘⇧K" as three keys; "⌘tık" as a key and a word.
+private struct GuideKeys: View {
+    let keys: String
+
+    private var parts: [String] {
+        var out: [String] = []
+        for c in keys {
+            if c.isLetter, c.isLowercase, let last = out.last, last.last?.isLowercase == true { out[out.count - 1].append(c) } else { out.append(String(c)) }
+        }
+        return out
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                Text(part).font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .padding(.horizontal, 7).frame(minWidth: 26, minHeight: 24)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.13)))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.18)))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(keys)
     }
 }
 
@@ -205,12 +357,6 @@ private struct GuideArt: View {
             VStack(spacing: 10) {
                 HStack(spacing: 6) { tile(.orange, .pink); tile(.blue, .cyan); linkRow("stripe.com/pricing") }
                 bar(symbol: "tag", text: "landing, ilham", trailing: "↵")
-            }
-        case .anywhere:
-            HStack(spacing: 22) {
-                keys(shortcuts.display(.bar), "Çubuk")
-                keys(shortcuts.display(.clipboard), "Pano")
-                keys(shortcuts.display(.screenshot), "Ekran")
             }
         case .find:
             VStack(spacing: 10) {
@@ -296,7 +442,15 @@ private struct GuideArt: View {
                 Image(systemName: "arrow.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
                 count("landing", 17)
             }
-        case .browser:
+        case .x:
+            HStack(spacing: 18) {
+                device("iphone", "X'te işaretle")
+                arrow
+                VStack(spacing: 9) { HStack(spacing: 4) { key("⌘"); key("⇧"); key("X") }; caption("Mac'te bas") }
+                arrow
+                VStack(spacing: 8) { HStack(spacing: 4) { tile(.blue, .indigo, width: 40, height: 30); tile(.orange, .pink, width: 40, height: 30) }; caption("MarkX'te") }
+            }
+        case .menu:
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.06))
                     .frame(width: 230, height: 100)
@@ -404,13 +558,6 @@ private struct GuideArt: View {
             .frame(minWidth: 26, minHeight: 24)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.13)))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.white.opacity(0.18)))
-    }
-
-    private func keys(_ combination: String, _ name: String) -> some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 4) { ForEach(Array(combination.map(String.init).enumerated()), id: \.offset) { _, glyph in key(glyph) } }
-            caption(name)
-        }
     }
 
     private func caption(_ text: String) -> some View {

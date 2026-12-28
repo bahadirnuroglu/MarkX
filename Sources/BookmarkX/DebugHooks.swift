@@ -35,19 +35,7 @@ enum DebugHooks {
         if args.contains("--self-update") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Task { @MainActor in await AppSettings.shared.installUpdate() } }
         }
-        // --guide-shot <png>: draw the whole guide to a picture and quit.
-        if let out = value(after: "--guide-shot") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                MainActor.assumeIsolated {
-                    let renderer = ImageRenderer(content: GuideView().page.frame(width: 620).background(Color(white: 0.09)).preferredColorScheme(.dark).environment(\.colorScheme, .dark))
-                    renderer.scale = 2
-                    if let image = renderer.nsImage, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
-                        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
-                    }
-                    exit(0)
-                }
-            }
-        }
+        // --guide [topic]: the guide, on that page.
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
         // --x-probe: the X window, printing what kind of page it is on (counts only).
         if args.contains("--x-probe") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { XBookmarks.shared.show() } }
