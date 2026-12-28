@@ -18,7 +18,12 @@ enum IntroOverlay {
         guard window == nil else { return }
         guard let screen = NSApp.mainWindow?.screen ?? NSScreen.main ?? NSScreen.screens.first else { onFinish(); return }
         // Six tenths of the screen each way, in the middle of what the menu bar and the Dock leave free.
-        let free = screen.visibleFrame
+        // (Debug: `--intro-screen 1440x900` lays it out as on a screen of that size.)
+        var free = screen.visibleFrame
+        if let i = CommandLine.arguments.firstIndex(of: "--intro-screen"),
+           let size = CommandLine.arguments.dropFirst(i + 1).first?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            free = NSRect(x: free.minX, y: free.minY, width: size[0], height: size[1] - 100)
+        }
         let size = NSSize(width: (free.width * Self.share).rounded(), height: (free.height * Self.share).rounded())
         let frame = NSRect(x: (free.midX - size.width / 2).rounded(), y: (free.midY - size.height / 2).rounded(),
                            width: size.width, height: size.height)

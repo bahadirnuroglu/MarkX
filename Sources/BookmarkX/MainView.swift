@@ -300,7 +300,7 @@ struct MainView: View {
         .padding(.leading, 18)
         .padding(.trailing, 8)
         .frame(height: 44)
-        .glass(in: Capsule())
+        .calmGlass(in: Capsule())
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
@@ -640,7 +640,7 @@ struct MainView: View {
             }
             .padding(.horizontal, 18)
             .frame(height: 42)
-            .glass(in: Capsule())
+            .calmGlass(in: Capsule())
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
@@ -684,7 +684,7 @@ struct MainView: View {
             .frame(height: 46)
             .frame(maxWidth: 520)
             .fixedSize()
-            .glass(in: Capsule())
+            .calmGlass(in: Capsule())
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
@@ -713,7 +713,7 @@ struct MainView: View {
             .frame(height: 42)
             .frame(maxWidth: 420)
             .fixedSize()
-            .glass(in: Capsule())
+            .calmGlass(in: Capsule())
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .task(id: token) {
                 try? await Task.sleep(for: .seconds(8))
@@ -799,9 +799,28 @@ extension View {
     /// each other one group came out dark and tall and another pale with its edges gone. A shared shade and a
     /// thin rim give them all the same outline over any picture.
     func barBackground(interactive: Bool = false) -> some View {
-        background(Capsule().fill(Color.black.opacity(0.32)))
-            .glass(in: Capsule(), interactive: interactive)
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
+        calmGlass(in: Capsule(), interactive: interactive)
+    }
+
+    /// Glass to read on, over the cards: the glass alone lets a picture's shapes and colours through, right
+    /// under the words. Here what is behind is blurred until only its colour is left, and dimmed.
+    /// (The blur is a small layer of our own. The system's materials did the same at three times the memory, and
+    /// the grid dropped every other frame under them.)
+    func calmGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
+        background {
+            ZStack {
+                CalmBlur(corner: (shape as? RoundedRectangle)?.cornerSize.width)
+                shape.fill(Color(white: 0.06).opacity(0.62))
+            }
+        }
+        .glass(in: shape, interactive: interactive)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
+    }
+
+    /// The floating bar is a window of its own over other apps, with nothing of ours behind it to blur.
+    @ViewBuilder
+    func calmGlass<S: InsettableShape>(in shape: S, unless floating: Bool) -> some View {
+        if floating { glass(in: shape) } else { calmGlass(in: shape) }
     }
 }
 
@@ -1112,6 +1131,49 @@ private struct EdgeBlur: View {
                                             .init(color: Color(white: 0.035).opacity(0.45), location: 0.3),
                                             .init(color: Color(white: 0.035).opacity(0.2), location: 0.7),
                                             .init(color: .clear, location: 1)], startPoint: outer, endPoint: inner))
+    }
+}
+
+/// An even, strong blur of what is behind, with round corners (`corner` nil: as round as it is tall). Worked
+/// out at a quarter of the size: nothing fine is left in it anyway.
+private struct CalmBlur: NSViewRepresentable {
+    let corner: CGFloat?
+
+    func makeNSView(context: Context) -> Pane { Pane() }
+    func updateNSView(_ view: Pane, context: Context) { view.corner = corner; view.needsLayout = true }
+
+    final class Pane: NSView {
+        var corner: CGFloat?
+        private var pane: CALayer?
+
+        init() {
+            super.init(frame: .zero)
+            wantsLayer = true
+            guard ProgressiveBlur.available, let kind = NSClassFromString("CABackdropLayer") as? CALayer.Type,
+                  let filters = NSClassFromString("CAFilter") as? NSObject.Type,
+                  let blur = filters.perform(Selector(("filterWithType:")), with: "gaussianBlur")?.takeUnretainedValue() as? NSObject else { return }
+            blur.setValue(22.0, forKey: "inputRadius")
+            blur.setValue(true, forKey: "inputNormalizeEdges")
+            let layer = kind.init()
+            layer.filters = [blur]
+            layer.setValue(0.25, forKey: "scale")
+            layer.masksToBounds = true
+            layer.cornerCurve = .continuous
+            self.layer?.addSublayer(layer)
+            pane = layer
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pane?.frame = bounds
+            pane?.cornerRadius = corner ?? bounds.height / 2
+            CATransaction.commit()
+        }
     }
 }
 

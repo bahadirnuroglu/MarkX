@@ -1274,6 +1274,7 @@ final class LibraryStore: ObservableObject {
     }
 
     private func analyzeBacklog() async {
+        await widenThinThumbs()
         let ids = (try? db.query("SELECT id FROM items WHERE analyzed = 0 AND thumb IS NOT NULL") { $0.string(0) ?? "" }) ?? []
         for id in ids { await analyze(id) }
     }
@@ -1288,11 +1289,47 @@ final class LibraryStore: ObservableObject {
         }
     }
 
+    /// The size to unpack a picture at. Sizes are limited by the longer side, which leaves a long thin picture
+    /// only a sliver wide, and blurred once it fills a card: those get up to four times as much.
+    nonisolated static func longSide(of source: CGImageSource, for pixels: Int) -> Int {
+        guard let size = pixelSize(source) else { return pixels }
+        return Int(Double(pixels) * min(4, max(1, max(size.width, size.height) / min(size.width, size.height) / 2)))
+    }
+
+    nonisolated private static func pixelSize(_ source: CGImageSource) -> CGSize? {
+        guard let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = info[kCGImagePropertyPixelWidth] as? Double, let h = info[kCGImagePropertyPixelHeight] as? Double, w > 0, h > 0 else { return nil }
+        return CGSize(width: w, height: h)
+    }
+
+    /// Long thin pictures saved before `longSide` have a small picture that is too thin: made again from the
+    /// original, once (afterwards it is no longer exactly 1000 long).
+    private func widenThinThumbs() async {
+        let thin = (try? db.query("SELECT file, thumb FROM items WHERE kind = 'image' AND file IS NOT NULL AND thumb IS NOT NULL AND (aspect < 0.49 OR aspect > 2.05)") {
+            ($0.string(0) ?? "", $0.string(1) ?? "")
+        }) ?? []
+        guard !thin.isEmpty else { return }
+        let files = filesDir, thumbs = thumbsDir
+        let made = await Task.detached(priority: .utility) {
+            thin.compactMap { file, thumb -> String? in
+                let small = thumbs.appending(path: thumb)
+                guard let now = CGImageSourceCreateWithURL(small as CFURL, nil).flatMap(Self.pixelSize), max(now.width, now.height) == 1000,
+                      let source = CGImageSourceCreateWithURL(files.appending(path: file) as CFURL, nil),
+                      let full = Self.pixelSize(source), max(full.width, full.height) > 1000,
+                      Self.writeThumb(from: source, to: small) != nil else { return nil }
+                return thumb
+            }
+        }.value
+        guard !made.isEmpty else { return }
+        for name in made { ThumbCache.shared.forget(name) }
+        reload()
+    }
+
     nonisolated static func writeThumb(from source: CGImageSource, to dst: URL) -> Double? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 1000,
+            kCGImageSourceThumbnailMaxPixelSize: longSide(of: source, for: 1000),
         ]
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return writeJPEG(cg, to: dst)
@@ -1438,7 +1475,7 @@ final class ThumbCache: @unchecked Sendable {
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: pixels,
+            kCGImageSourceThumbnailMaxPixelSize: LibraryStore.longSide(of: source, for: pixels),
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }

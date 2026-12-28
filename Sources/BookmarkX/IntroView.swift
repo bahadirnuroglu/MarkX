@@ -32,6 +32,9 @@ struct IntroView: View {
         return args.firstIndex(of: flag).flatMap { args.indices.contains($0 + 1) ? args[$0 + 1] : nil }
     }
 
+    /// Kept clear above and below the scene, at the stage's own size.
+    private static let head = 40.0, foot = 112.0
+
     private struct Page {
         let title: String
         let line: String
@@ -52,27 +55,15 @@ struct IntroView: View {
             // itself, not drawn small and enlarged: enlarged, they were pictures of text and looked soft.
             let zoom = max(1, min(1.9, min(geo.size.width / 1240, geo.size.height / 800)))
             let stage = CGSize(width: geo.size.width / zoom, height: geo.size.height / zoom)
-            let fit = zoom * min(1, min(stage.width / 980, stage.height / 700))
+            // The words and the scene get what is left between the corner button and the foot, whole.
+            let fit = zoom * min(1, min(stage.width / 980, (stage.height - Self.head - Self.foot) / 492))
+            let last = step == pages.count - 1
             ZStack {
                 // On the full-screen stage, over the dimmed desktop: soft light, its own on each screen.
                 GlowBackground(step: step)
 
                 VStack(spacing: 0) {
-                    HStack {
-                        Spacer()
-                        Button("Geç", action: onFinish)
-                            .buttonStyle(.plain)
-                            .font(.system(size: 13 * zoom, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.5))
-                            .padding(.horizontal, 12 * zoom)
-                            .frame(height: 30 * zoom)
-                            .contentShape(Rectangle())
-                            .help("Tanıtımı geç (esc)")
-                    }
-                    .padding(.horizontal, 30 * zoom)
-                    .padding(.top, 34 * zoom)
-
-                    Spacer(minLength: 16)
+                    Spacer(minLength: Self.head * zoom)
 
                     // One screen at a time: the words, then the thing itself.
                     VStack(spacing: 0) {
@@ -112,21 +103,41 @@ struct IntroView: View {
                         insertion: .opacity.combined(with: .offset(x: forward ? 36 : -36)),
                         removal: .opacity.combined(with: .offset(x: forward ? -36 : 36))))
 
-                    Spacer(minLength: 16)
+                    Spacer(minLength: 0)
+                    Color.clear.frame(height: Self.foot * zoom)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
 
-                    VStack(spacing: 22 * zoom) {
-                        HStack(spacing: 7 * zoom) {
-                            ForEach(pages.indices, id: \.self) { index in
-                                Capsule()
-                                    .fill(Color.white.opacity(index == step ? 0.95 : 0.25))
-                                    .frame(width: (index == step ? 22 : 6) * zoom, height: 6 * zoom)
-                                    .contentShape(Rectangle().inset(by: -8))
-                                    .onTapGesture { go(to: index) }
-                            }
+                // The way through, always in the same place: the dots, and the button under them.
+                VStack(spacing: 16 * zoom) {
+                    HStack(spacing: 7 * zoom) {
+                        ForEach(pages.indices, id: \.self) { index in
+                            Capsule()
+                                .fill(Color.white.opacity(index == step ? 0.95 : 0.25))
+                                .frame(width: (index == step ? 22 : 6) * zoom, height: 6 * zoom)
+                                .contentShape(Rectangle().inset(by: -8))
+                                .onTapGesture { go(to: index) }
                         }
+                    }
+                    ZStack {
+                        // On the way out, on either side of the button: the one thing left to set up, and the
+                        // one thing to know. (Stacked under it they ran off the foot of the stage.)
+                        HStack {
+                            Toggle("Mac açılınca başlat", isOn: $startWithMac)
+                                .toggleStyle(CircleCheck(size: 12.5 * zoom))
+                                .help("Kısayollar yalnızca SaveX açıkken çalışır.")
+                            Spacer()
+                            Text("Her şey bu Mac'te kalır")
+                                .font(.system(size: 12.5 * zoom, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.45))
+                                .help("Bulut yok, hesap yok.")
+                        }
+                        .opacity(last ? 1 : 0)
+                        .allowsHitTesting(last)
+                        .accessibilityHidden(!last)
                         Button(action: next) {
                             HStack(spacing: 8) {
-                                Text(step == pages.count - 1 ? "Başla" : "Devam")
+                                Text(last ? "Başla" : "Devam")
                                     .font(.system(size: 15 * zoom, weight: .semibold))
                                 Text("↵").font(.system(size: 13 * zoom, weight: .semibold)).opacity(0.4)
                             }
@@ -138,25 +149,18 @@ struct IntroView: View {
                         }
                         .buttonStyle(.pressable)
                         .hoverLift(scale: 1.03)
-                        // On the way out: the one thing left to set up, and the one thing to know.
-                        // (The browser extension is installed from Settings; it is not offered here.)
-                        VStack(spacing: 10 * zoom) {
-                            Toggle(isOn: $startWithMac) {
-                                Text("Mac açılınca başlat").font(.system(size: 12 * zoom, weight: .medium)).foregroundStyle(.white.opacity(0.7))
-                            }
-                            .toggleStyle(.checkbox)
-                            .controlSize(zoom > 1.25 ? .large : .regular)
-                            .help("Kısayollar yalnızca SaveX açıkken çalışır.")
-                            Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
-                                .font(.system(size: 12 * zoom))
-                                .foregroundStyle(.white.opacity(0.4))
-                        }
-                        .opacity(step == pages.count - 1 ? 1 : 0)
-                        .allowsHitTesting(step == pages.count - 1)
                     }
-                    .padding(.bottom, 34 * zoom)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
+                .padding(.horizontal, 32 * zoom)
+                .padding(.bottom, 28 * zoom)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+
+                // In the corner, as far from the top as from the side. On the last screen "Başla" does the same.
+                SkipButton(zoom: zoom, action: onFinish)
+                    .padding(16 * zoom)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .opacity(last ? 0 : 1)
+                    .allowsHitTesting(!last)
             }
             .animation(.spring(response: 0.5, dampingFraction: 0.86), value: step)
         }
@@ -487,6 +491,50 @@ struct IntroView: View {
                 .opacity(rise)
         }
         .opacity(out * Self.ramp(t, 0, 0.3))
+    }
+}
+
+private struct SkipButton: View {
+    let zoom: Double
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            Text("Geç")
+                .font(.system(size: 12.5 * zoom, weight: .medium))
+                .foregroundStyle(.white.opacity(hover ? 0.95 : 0.6))
+                .padding(.horizontal, 14 * zoom)
+                .frame(height: 28 * zoom)
+                .background(Capsule().fill(Color.white.opacity(hover ? 0.16 : 0.08)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .onHover { hover = $0 }
+        .animation(Motion.hover, value: hover)
+        .help("Tanıtımı geç (esc)")
+    }
+}
+
+/// A check in the introduction's own black and white, in place of the system's blue box.
+private struct CircleCheck: ToggleStyle {
+    let size: Double
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: size * 0.6) {
+                Image(systemName: configuration.isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: size * 1.25, weight: .medium))
+                    .foregroundStyle(.white.opacity(configuration.isOn ? 0.95 : 0.45))
+                configuration.label
+                    .font(.system(size: size, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            .frame(height: size * 2.4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
 

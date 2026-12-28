@@ -388,7 +388,7 @@ struct CommandBarView: View {
             }
         }
         .padding(6)
-        .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .calmGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), unless: model.floating)
         .transition(.opacity.combined(with: .move(edge: .bottom)))
     }
 
@@ -486,7 +486,7 @@ struct CommandBarView: View {
         HStack(spacing: 8, content: content)
             .padding(.horizontal, 14)
             .frame(height: 32)
-            .glass(in: Capsule())
+            .calmGlass(in: Capsule(), unless: model.floating)
             .transition(.opacity)
     }
 
@@ -499,7 +499,16 @@ struct CommandBarView: View {
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(model.adding ? .primary : .secondary)
                 .frame(width: 22)
-            TextField(placeholder, text: $model.text)
+            TextField("", text: $model.text)
+                // Drawn here: the field's own hint is a fixed faint grey, too faint over pictures.
+                .background(alignment: .leading) {
+                    if model.text.isEmpty {
+                        Text(placeholder).font(.system(size: 17)).lineLimit(1)
+                            .foregroundStyle(model.floating ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.white.opacity(0.66)))
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityLabel(placeholder)
                 .textFieldStyle(.plain)
                 // Not 16: at that size macOS draws the text a point higher once the field has the keyboard.
                 .font(.system(size: 17))
@@ -522,7 +531,7 @@ struct CommandBarView: View {
                 if !model.floating {
                     Text("⌘K")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Theme.field))
@@ -575,7 +584,7 @@ struct CommandBarView: View {
         .opacity(dropping ? 0 : 1)
         .frame(height: dropping ? 164 : 56, alignment: .bottom)
         .overlay { if dropping { DropZone().transition(.opacity.combined(with: .scale(scale: 0.96))) } }
-        .glass(in: RoundedRectangle(cornerRadius: dropping ? 30 : 18, style: .continuous))
+        .calmGlass(in: RoundedRectangle(cornerRadius: dropping ? 30 : 18, style: .continuous), unless: model.floating)
         .shadow(color: .black.opacity(dropping ? 0.6 : 0.45), radius: dropping ? 40 : 24, y: dropping ? 18 : 10)
         .scaleEffect(dropping ? 1.02 : 1, anchor: .bottom)
         .animation(.spring(response: 0.34, dampingFraction: 0.72), value: dropping)

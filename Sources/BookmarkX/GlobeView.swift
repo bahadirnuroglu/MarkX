@@ -19,9 +19,18 @@ final class GlobeMotion: NSObject, ObservableObject {
     private var fallback: Timer?
     private var last = CACurrentMediaTime()
     var limit = CGSize(width: 1, height: 1)
-    /// The dome the cards slide over, in points of screen. It belongs to the window: zooming brings the
-    /// cards closer and leaves the dome as it is.
+    /// The dome the cards slide over, in points of screen, as it is from far away.
     var dome = 1000.0
+
+    /// How much wider the dome is up close. From afar the cards make a ball; the nearer you come the flatter
+    /// it gets, as with any ball. (With one dome for every distance, large cards at the sides were bent askew.)
+    static func flattening(_ zoom: Double) -> Double { pow(max(1, zoom / 0.35), 0.9) }
+
+    /// How far along the honeycomb (at zoom 1) a spot `off` points from the middle of the screen is.
+    private func reach(_ off: Double, at zoom: Double) -> Double {
+        let radius = dome * Self.flattening(zoom)
+        return radius * asin(min(0.97, off / radius)) / zoom
+    }
     /// False while something covers the globe.
     var enabled = true
     /// Middle of the globe in window coordinates (top-left origin), to zoom toward the pointer.
@@ -69,9 +78,9 @@ final class GlobeMotion: NSObject, ObservableObject {
             let dx = point.x - center.x, dy = point.y - center.y
             let off = (dx * dx + dy * dy).squareRoot()
             if off > 1 {
-                let along = dome * asin(min(0.97, off / dome)) / off
-                target.width += dx * along * (1 / new - 1 / old)
-                target.height += dy * along * (1 / new - 1 / old)
+                let along = (reach(off, at: new) - reach(off, at: old)) / off
+                target.width += dx * along
+                target.height += dy * along
             }
         }
         move(to: target)
@@ -204,8 +213,8 @@ struct GlobeView: View {
     }
 
     private struct Metrics {
-        /// The dome's radius in points of screen, whatever the zoom.
-        let radius: Double
+        /// The dome's radius in points of screen: from afar, and at this zoom.
+        let dome, radius: Double
         let cardWidth, cardHeight: Double
         let layout: Layout
         /// Cards are laid out at this many times their normal size, text included, so they stay sharp up close.
@@ -220,8 +229,9 @@ struct GlobeView: View {
         let cardHeight = cardWidth * 0.75
         // Three quarters of the window's width; never so small that the dome's own edge comes into view.
         let corner = (size.width * size.width + size.height * size.height).squareRoot() / 2
-        let radius = max(size.width * 0.75, corner / 0.8, 1)
-        return Metrics(radius: radius, cardWidth: cardWidth, cardHeight: cardHeight,
+        let dome = max(size.width * 0.75, corner / 0.8, 1)
+        let radius = dome * GlobeMotion.flattening(zoom)
+        return Metrics(dome: dome, radius: radius, cardWidth: cardWidth, cardHeight: cardHeight,
                        layout: layout(cardWidth: cardWidth, cardHeight: cardHeight), zoom: zoom,
                        perspective: cardWidth * zoom / (radius * 2.4))
     }
@@ -231,7 +241,7 @@ struct GlobeView: View {
             let m = metrics(geo.size)
             let _ = motion.enabled = enabled
             let _ = motion.center = CGPoint(x: geo.frame(in: .global).midX, y: geo.frame(in: .global).midY)
-            let _ = motion.dome = m.radius
+            let _ = motion.dome = m.dome
             let places = placements(m, in: geo.size)
             let cardSize = CGSize(width: m.cardWidth * m.zoom, height: m.cardHeight * m.zoom)
             ZStack {
