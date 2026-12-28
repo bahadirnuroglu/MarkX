@@ -120,7 +120,7 @@ final class BarModel: ObservableObject {
         // say so instead of quietly keeping a bookmark.
         if case .url(let url, _) = capture, let host = url.host?.lowercased(), host == "cosmos.so" || host.hasSuffix(".cosmos.so"),
            url.path.split(separator: "/").count == 2 {
-            warning = "Cosmos koleksiyonu linkten okunamaz. Tarayıcıda açıp MarkX eklentisiyle al (⌥⇧A)."
+            warning = "Cosmos koleksiyonu linkten okunamaz. Sayfayı açıp görselleri buraya sürükle."
         }
         Task { [weak self] in
             let words = await ContentHints.words(for: capture)

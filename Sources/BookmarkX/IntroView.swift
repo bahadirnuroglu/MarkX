@@ -146,7 +146,7 @@ struct IntroView: View {
                             }
                             .toggleStyle(.checkbox)
                             .controlSize(zoom > 1.25 ? .large : .regular)
-                            .help("Kısayollar ve eklenti yalnızca MarkX açıkken çalışır.")
+                            .help("Kısayollar yalnızca MarkX açıkken çalışır.")
                             Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
                                 .font(.system(size: 12 * zoom))
                                 .foregroundStyle(.white.opacity(0.4))

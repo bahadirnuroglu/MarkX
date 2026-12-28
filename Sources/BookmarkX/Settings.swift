@@ -258,124 +258,139 @@ final class AppSettings: ObservableObject {
     }
 }
 
-/// Getting the browser extension in: it can't install itself, so this does everything up to the last click.
-@MainActor
-enum ExtensionHelp {
-    static var folder: URL { FileManager.default.homeDirectoryForCurrentUser.appending(path: "MarkX Extension", directoryHint: .isDirectory) }
-
-    static func install() {
-        let fm = FileManager.default
-        // Chrome loads it from a normal folder, so the copy inside the app is put in the home folder.
-        if let bundled = Bundle.main.resourceURL?.appending(path: "Extension", directoryHint: .isDirectory),
-           fm.fileExists(atPath: bundled.path) {
-            try? fm.removeItem(at: folder)
-            try? fm.copyItem(at: bundled, to: folder)
-        }
-        guard fm.fileExists(atPath: folder.path) else {
-            let alert = NSAlert()
-            alert.messageText = "Eklenti dosyaları bulunamadı"
-            alert.informativeText = "MarkX'i kurulum satırıyla yeniden kur; eklenti onunla birlikte gelir."
-            alert.runModal()
-            return
-        }
-        ItemActions.copy(string: "chrome://extensions")
-        NSWorkspace.shared.activateFileViewerSelecting([folder])
-        let alert = NSAlert()
-        alert.messageText = "Tarayıcı eklentisini kur"
-        alert.informativeText = """
-        Chrome, Dia, Arc, Brave ve Edge'de çalışır. Klasör Finder'da açıldı, adres de panoya kopyalandı:
-
-        1. Tarayıcının adres çubuğuna yapıştır (chrome://extensions) ve Enter'a bas.
-        2. Sağ üstteki “Developer mode” anahtarını aç.
-        3. “Load unpacked”e bas ve Finder'da seçili duran “MarkX Extension” klasörünü seç.
-
-        Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › MarkX'e Kaydet.
-        """
-        alert.addButton(withTitle: "Tamam")
-        alert.runModal()
-    }
-}
-
-/// ⌘, — shortcuts on top, then the things above.
+/// ⌘, — three small groups: the shortcuts, how MarkX runs, the backup. Each row is its name and its control;
+/// what more there is to say is in the tooltip.
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
-    @State private var canCapture = Screenshot.allowed
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 22) {
             ShortcutsView()
-            Divider().opacity(0.4).padding(.horizontal, 22)
-            VStack(alignment: .leading, spacing: 16) {
-                row("Mac açılınca başlat", "Kısayollar ve tarayıcı eklentisi yalnızca MarkX açıkken çalışır.") {
+            SettingsGroup("Genel") {
+                SettingsRow("Mac açılınca başlat") {
                     Toggle("", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) }))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
-                row("Haftalık otomatik yedek", backupLine) {
+                .help("Kısayollar yalnızca MarkX açıkken çalışır.")
+            }
+            SettingsGroup("Yedek", note: settings.message ?? (settings.backupFolderIsDefault ? "Mac bozulursa bu yedek de gider. Başka bir disk ya da eşitlenen bir klasör daha güvenli." : nil),
+                          warns: settings.message != nil) {
+                SettingsRow("Her hafta yedekle") {
                     Toggle("", isOn: $settings.autoBackup).labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
-                HStack(spacing: 8) {
-                    small("Klasörü değiştir…") { settings.chooseBackupFolder() }
-                    small("Şimdi yedekle") { Task { await settings.backUpNow() } }
-                    small("Klasörü göster") {
+                SettingsLine()
+                SettingsRow("Son yedek", value: lastBackup) {
+                    SettingsButton("Şimdi yedekle") { Task { await settings.backUpNow() } }
+                }
+                SettingsLine()
+                SettingsRow("Klasör", value: folder) {
+                    SettingsButton("Göster") {
                         try? FileManager.default.createDirectory(at: settings.backupFolder, withIntermediateDirectories: true)
                         NSWorkspace.shared.open(settings.backupFolder)
                     }
-                }
-                .padding(.top, -6)
-                row("Ekran görüntüsü izni", canCapture
-                    ? "Verildi. \(Shortcuts.shared.display(.screenshot)) ile ekrandan seçtiğin bölge kaydedilir."
-                    : "Verilmedi. İzin olmadan ekran görüntüsünde yalnızca masaüstü resmi çıkar.") {
-                    if canCapture {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary)
-                    } else {
-                        small("İzin ver…") { Screenshot.ask(); canCapture = Screenshot.allowed }
-                    }
-                }
-                row("Tarayıcı eklentisi", "Sağ tıkla kaydet; bir panonun ya da koleksiyonun tamamını tek seferde al.") {
-                    small("Kur…") { ExtensionHelp.install() }
-                }
-                row("Sürüm \(AppSettings.version)", settings.newerVersion.map { version in
-                    settings.updating ? "\(version) indiriliyor…" : (["\(version) çıktı."] + settings.updateNotes).joined(separator: " ")
-                } ?? "Güncelsin.") {
-                    if settings.newerVersion != nil { small("Güncelle…") { settings.showUpdate() } }
-                }
-                if let message = settings.message {
-                    Text(message).font(.system(size: 11)).foregroundStyle(Color(red: 1, green: 0.78, blue: 0.35))
-                        .fixedSize(horizontal: false, vertical: true)
+                    SettingsButton("Değiştir…") { settings.chooseBackupFolder() }
                 }
             }
-            .padding(.horizontal, 22)
-            .padding(.vertical, 18)
-        }
-        .frame(width: 460)
-        // Given in System Settings, outside this window: look again on the way back.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            canCapture = Screenshot.allowed
-        }
-    }
-
-    private var backupLine: String {
-        let place = settings.backupFolderIsDefault ? "Bu Mac'te saklanıyor; başka bir disk ya da eşitlenen bir klasör seçersen Mac bozulsa da kalır."
-            : settings.backupFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        guard let last = settings.lastBackup else { return "Henüz alınmadı. " + place }
-        let when = last.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: Locale(identifier: "tr_TR")))
-        return "Son yedek: \(when). " + place
-    }
-
-    private func row(_ title: String, _ detail: String, @ViewBuilder trailing: () -> some View) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Text(version).font(.system(size: 11)).foregroundStyle(.tertiary)
+                if settings.newerVersion != nil, !settings.updating { SettingsButton("Güncelle…") { settings.showUpdate() } }
             }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 16)
+        .padding(.bottom, 18)
+        .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var version: String {
+        guard let newer = settings.newerVersion else { return "MarkX \(AppSettings.version) · Güncel" }
+        return settings.updating ? "MarkX \(newer) indiriliyor…" : "MarkX \(AppSettings.version) · \(newer) çıktı"
+    }
+
+    private var lastBackup: String {
+        guard let last = settings.lastBackup else { return "Henüz yok" }
+        return last.formatted(Date.FormatStyle(date: .omitted, time: .omitted, locale: Locale(identifier: "tr_TR")).day().month(.wide))
+    }
+
+    private var folder: String { settings.backupFolderIsDefault ? "Bu Mac" : settings.backupFolder.lastPathComponent }
+}
+
+/// A titled card of rows. `note` stands under it, for what has to be known or has gone wrong.
+struct SettingsGroup<Rows: View>: View {
+    let title: String
+    var action: (title: String, run: () -> Void)?
+    var note: String?
+    var warns = false
+    @ViewBuilder let rows: Rows
+
+    init(_ title: String, action: (String, () -> Void)? = nil, note: String? = nil, warns: Bool = false, @ViewBuilder rows: () -> Rows) {
+        self.title = title
+        self.action = action.map { (title: $0.0, run: $0.1) }
+        (self.note, self.warns, self.rows) = (note, warns, rows())
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer()
+                if let action {
+                    Button(action.title, action: action.run).buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 14)
+            VStack(spacing: 0) { rows }
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.white.opacity(0.06)))
+            if let note {
+                Text(note).font(.system(size: 11))
+                    .foregroundStyle(warns ? AnyShapeStyle(Color(red: 1, green: 0.78, blue: 0.35)) : AnyShapeStyle(.tertiary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+            }
+        }
+    }
+}
+
+struct SettingsRow<Control: View>: View {
+    let title: String
+    var value: String?
+    @ViewBuilder let control: Control
+
+    init(_ title: String, value: String? = nil, @ViewBuilder control: () -> Control) {
+        (self.title, self.value, self.control) = (title, value, control())
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: 13, weight: .medium))
             Spacer(minLength: 8)
-            trailing()
+            if let value { Text(value).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).padding(.trailing, 2) }
+            control
         }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .contentShape(Rectangle())
     }
+}
 
-    private func small(_ title: String, action: @escaping () -> Void) -> some View {
+struct SettingsLine: View {
+    var body: some View { Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 14) }
+}
+
+struct SettingsButton: View {
+    let title: String
+    var warns = false
+    let action: () -> Void
+
+    init(_ title: String, warns: Bool = false, action: @escaping () -> Void) { (self.title, self.warns, self.action) = (title, warns, action) }
+
+    var body: some View {
         Button(action: action) {
             Text(title).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(warns ? Color(red: 1, green: 0.78, blue: 0.35) : .white)
                 .padding(.horizontal, 12).frame(height: 26)
                 .background(Capsule().fill(Color.white.opacity(0.12)))
                 .contentShape(Capsule())

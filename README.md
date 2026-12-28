@@ -18,24 +18,16 @@ Uygulamanın yaptığı her şey, kısa bölümler halinde: menüden **Yardım �
 
 Kitaplığın `~/Library/Application Support/BookmarkX/` altında durur; kurulum ve güncelleme ona dokunmaz.
 
-## Tarayıcı eklentisi
+## X ve Pinterest'ten almak
 
-Chrome, Dia, Arc, Brave ve Edge'de çalışır. En kolayı uygulamanın içinden: **Dosya › Tarayıcı Eklentisini Kur…** (Ayarlar'da ve tanıtımın son ekranında da var). Klasörü Finder'da açar, adresi panoya kopyalar ve üç adımı gösterir:
+**X yer işaretleri:** **Dosya › X Yer İşaretlerini Al…**, açılan pencerede X'e bir kez giriş yap ve **Yer İşaretlerini Al**'a bas. Liste sonuna kadar okunur; görselli gönderiler görselleriyle, yalnızca yazı olanlar metniyle gelir. Sonrasında **X'ten Yenileri Getir** (⌘⇧X) yeter: telefonda yer işaretine eklediklerini birkaç saniyede alır, bildiklerine gelince durur.
 
-1. Adres çubuğuna `chrome://extensions` yapıştır.
-2. **Developer mode**'u aç.
-3. **Load unpacked** ile ev klasöründeki `MarkX Extension` klasörünü seç.
-
-Sonra herhangi bir sayfada, linkte ya da görselde sağ tık › **MarkX'e Kaydet**. Bir Pinterest panosunun ya da Cosmos koleksiyonunun tamamı için MarkX ikonuna sağ tık › **Bu sayfadaki tüm görselleri kaydet** (⌥⇧A).
-
-**X yer işaretleri** için eklenti gerekmez: **Dosya › X Yer İşaretlerini Al…**, açılan pencerede X'e bir kez giriş yap ve **Yer İşaretlerini Al**'a bas. Liste sonuna kadar okunur; görselli gönderiler görselleriyle, yalnızca yazı olanlar metniyle gelir. Bir yer işareti klasörünü açıp alırsan klasör adıyla gelir. Sonrasında **X'ten Yenileri Getir** (⌘⇧X) yeter: telefonda yer işaretine eklediklerini birkaç saniyede alır, bildiklerine gelince durur.
-
-Herkese açık bir Pinterest panosu ya da profili için eklenti de gerekmez: linkini çubuğa yapıştır, Enter.
+**Pinterest:** herkese açık bir pano ya da profilin linkini çubuğa yapıştır, Enter.
 
 ## Ayarlar (⌘,)
 
 - **Kısayollar:** üçü de değiştirilebilir.
-- **Mac açılınca başlat:** kısayollar ve eklenti yalnızca MarkX açıkken çalışır.
+- **Mac açılınca başlat:** kısayollar yalnızca MarkX açıkken çalışır.
 - **Haftalık otomatik yedek:** son dört yedek saklanır. Varsayılan klasör bu Mac'tedir; başka bir disk ya da eşitlenen bir klasör seçersen Mac bozulsa da yedeğin kalır.
 - **Sürüm:** yeni sürüm çıkınca burada ve ana pencerenin sağ üstünde görünür.
 

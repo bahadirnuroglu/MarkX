@@ -186,7 +186,6 @@ struct MenuPanel: View {
                 Button("X'ten Yenileri Getir") { close(); XBookmarks.shared.fetchNew() }
                 Divider()
                 Button("Ayarlar…") { close(); ShortcutsWindow.show() }
-                Button("Tarayıcı Eklentisini Kur…") { close(); ExtensionHelp.install() }
                 Button("Kelimeleri Düzenle…") { close(); KeywordsWindow.show() }
                 Divider()
                 Button("Paylaşılan Klasörü Aç…") { close(); Backup.openSharedWithPanel() }

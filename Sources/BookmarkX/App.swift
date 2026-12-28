@@ -49,7 +49,6 @@ struct BookmarkXApp: App {
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                 Button("Yedekten İçe Aktar…") { Backup.importWithPanel() }
                 Divider()
-                Button("Tarayıcı Eklentisini Kur…") { ExtensionHelp.install() }
                 Button("Kelimeleri Düzenle…") { KeywordsWindow.show() }
                     .keyboardShortcut("k", modifiers: [.command, .shift])
             }

@@ -99,8 +99,7 @@ struct GuideView: View {
                 "Bir kelimeyi değiştirirsen her kayıtta değişir; var olan bir kelimenin adını verirsen ikisi birleşir.",
             ]),
             GuideSection(symbol: "globe", title: "Tarayıcıdan ve başka yerlerden", lines: [
-                "Tarayıcı eklentisi (Ayarlar'dan kurulur): bir sayfada, linkte ya da görselde sağ tık › MarkX'e Kaydet.",
-                "Eklentide ⌥⇧B açık sayfayı, ⌥⇧A sayfadaki bütün görselleri kaydeder (bir Pinterest panosu, bir Cosmos koleksiyonu).",
+                "Finder'da ya da başka bir uygulamada sağ tık › MarkX'e Kaydet: dosya, link, görsel ya da seçili metin.",
                 "Dosya › X Yer İşaretlerini Al: X'e bir kez giriş yap, “Yer İşaretlerini Al”a bas. Sonrası için ⌘⇧X: telefonda ya da Mac'te yer işaretine eklediğin yenileri getirir.",
                 "Pinterest pano linkini çubuğa yapıştırırsan pinleri kendi klasörüyle gelir.",
                 "⌘⇧I tarayıcı yer imlerini içe aktarır; içe aktarma “Geri Al” ile toptan geri alınabilir.",
@@ -109,7 +108,7 @@ struct GuideView: View {
                 "⌘⇧E bütün kitaplığı tek bir .markx dosyasına yazar.",
                 "Dosyanın içinde her şey birebir vardır: kayıtlar, görsel ve dosyaların kendisi, önizlemeler, anahtar kelimeler, klasörler ve hangi kaydın hangi klasörde olduğu, notlar, kaynak linkleri, eklenme tarihleri.",
                 "Yeni Mac'te MarkX'i kur, sonra .markx dosyasını pencereye bırak ya da menüden “Yedekten İçe Aktar”ı seç. Zaten sende olan kayıtlar atlanır.",
-                "Taşınmayanlar yalnızca kişisel ayarlardır: kısayollar, “Mac açılınca başlat”, yedek klasörü. Tarayıcı eklentisi de yeni Mac'te yeniden kurulur.",
+                "Taşınmayanlar yalnızca kişisel ayarlardır: kısayollar, “Mac açılınca başlat”, yedek klasörü.",
                 "Ayarlar'daki haftalık otomatik yedek açıksa elinde her zaman güncel bir .markx durur; onu başka bir diske ya da eşitlenen bir klasöre yönlendirebilirsin.",
             ]),
             GuideSection(symbol: "square.and.arrow.up", title: "Bir klasörü paylaşmak", lines: [

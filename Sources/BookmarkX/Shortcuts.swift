@@ -171,6 +171,7 @@ struct ShortcutsView: View {
     @State private var recording: ShortcutAction?
     @State private var message: String?
     @State private var monitor: Any?
+    @State private var canCapture = Screenshot.allowed
 
     /// Said in the window for as long as it is true.
     private var unavailableLine: String? {
@@ -179,55 +180,40 @@ struct ShortcutsView: View {
         return "\(names) çalışmıyor: başka bir uygulama aynı kısayolu kullanıyor. Üstüne tıklayıp başka bir kısayol ver."
     }
 
+    private var changed: Bool { ShortcutAction.allCases.contains { shortcuts.shortcut($0) != $0.standard } }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Kısayollar").font(.system(size: 17, weight: .bold))
-                Text("Pencere kapalıyken de, hangi uygulamada olursan ol çalışır.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            VStack(spacing: 0) {
-                ForEach(ShortcutAction.allCases) { action in
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(action.title).font(.system(size: 13, weight: .semibold))
-                            Text(action.detail).font(.system(size: 11)).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button { toggle(action) } label: {
-                            Text(recording == action ? "Tuşlara bas…" : shortcuts.display(action))
-                                .font(.system(size: 13, weight: .semibold, design: recording == action ? .default : .rounded))
-                                .foregroundStyle(recording == action ? Color.black : Color.white)
-                                .frame(minWidth: 96)
-                                .frame(height: 30)
-                                .background(Capsule().fill(recording == action ? Color.white : Color.white.opacity(0.12)))
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .help("Değiştirmek için tıkla, yeni tuşlara bas")
-                        .accessibilityLabel("\(action.title) kısayolu: \(shortcuts.display(action))")
+        SettingsGroup("Kısayollar", action: changed ? ("Varsayılana dön", { stop(); shortcuts.reset(); message = nil }) : nil,
+                      note: message ?? unavailableLine ?? (recording == nil ? nil : "Yeni tuşlara bas. Vazgeçmek için Esc."),
+                      warns: message != nil || unavailableLine != nil) {
+            ForEach(ShortcutAction.allCases) { action in
+                SettingsRow(action.title) {
+                    // Without it a screenshot shows only the desktop: asked for here, where it matters, and
+                    // gone once given.
+                    if action == .screenshot, !canCapture {
+                        SettingsButton("İzin ver…", warns: true) { Screenshot.ask(); canCapture = Screenshot.allowed }
+                            .help("macOS'un ekran kaydı izni. Verilmezse görüntüde yalnızca masaüstü resmi çıkar.")
                     }
-                    .padding(.vertical, 10)
-                    if action != ShortcutAction.allCases.last { Divider().opacity(0.4) }
+                    Button { toggle(action) } label: {
+                        Text(recording == action ? "Tuşlara bas…" : shortcuts.display(action))
+                            .font(.system(size: 13, weight: .semibold, design: recording == action ? .default : .rounded))
+                            .foregroundStyle(recording == action ? Color.black : Color.white)
+                            .padding(.horizontal, 12)
+                            .frame(minWidth: 64)
+                            .frame(height: 26)
+                            .background(Capsule().fill(recording == action ? Color.white : Color.white.opacity(0.12)))
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.pressable)
+                    .help("\(action.detail). Değiştirmek için tıkla.")
+                    .accessibilityLabel("\(action.title) kısayolu: \(shortcuts.display(action))")
                 }
-            }
-            HStack {
-                Text(message ?? unavailableLine ?? "Değiştirmek için kısayola tıkla, yeni tuşlara bas. Esc ile vazgeç.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(message == nil && unavailableLine == nil ? AnyShapeStyle(.tertiary) : AnyShapeStyle(Color(red: 1, green: 0.78, blue: 0.35)))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Varsayılana dön") { stop(); shortcuts.reset(); message = nil }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                if action != ShortcutAction.allCases.last { SettingsLine() }
             }
         }
-        .padding(.horizontal, 22)
-        .padding(.top, 34)
-        .padding(.bottom, 18)
-        .frame(width: 420)
         .onDisappear { stop() }
+        // Given in System Settings, outside this window: look again on the way back.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in canCapture = Screenshot.allowed }
     }
 
     private func toggle(_ action: ShortcutAction) {
