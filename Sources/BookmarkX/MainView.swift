@@ -419,7 +419,7 @@ struct MainView: View {
             HStack(spacing: 10) {
                 Wordmark().frame(height: 12)
                 Text("\(store.total) kayıt")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: BarSize.text, weight: .medium))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                 if store.pendingPreviews > 0 {
@@ -428,14 +428,14 @@ struct MainView: View {
                 }
             }
             .padding(.horizontal, 16)
-            .frame(height: 38)
+            .frame(height: BarSize.height)
             .barBackground()
             .fixedSize()
 
             folderTabs
             HStack(spacing: 0) { typeFilter }
 
-            HStack(spacing: 10) {
+            HStack(spacing: BarSize.gap) {
             HStack(spacing: 2) {
                 Segment(symbol: "globe", label: nil, help: "Küre görünümü", active: globeMode, space: modeSpace) { globeMode = true }
                 Segment(symbol: "square.grid.2x2", label: nil, help: "Izgara görünümü", active: !globeMode, space: modeSpace) { globeMode = false }
@@ -450,12 +450,13 @@ struct MainView: View {
                 }
             }
             .padding(4)
-            .frame(height: 38)
+            .frame(height: BarSize.height)
             .barBackground()
             .fixedSize()
             .animation(.spring(response: 0.32, dampingFraction: 0.78), value: globeMode)
 
-            GlassGroup(spacing: 8) {
+            // (Not in a glass group: that draws its glass over their rims.)
+            HStack(spacing: BarSize.gap) {
                 // In the X folder, what the folder is for: the latest from there.
                 if let x = store.xFolder, store.folderFilter == x.id {
                     BarButton(symbol: "arrow.clockwise", help: "X'ten yenileri getir (⌘⇧X)") { XBookmarks.shared.fetchNew() }
@@ -463,7 +464,7 @@ struct MainView: View {
                 BarButton(symbol: "tray.and.arrow.down", help: "Yer imlerini içe aktar (⌘⇧I)") { store.showImport = true }
                 BarButton(symbol: "gearshape", help: "Ayarlar (⌘,)") { ShortcutsWindow.show() }
                 if let newer = settings.newerVersion {
-                    BarButton(symbol: "arrow.down.circle.fill", help: "MarkX \(newer) çıktı. Güncelle…") { settings.showUpdate() }
+                    BarButton(symbol: "arrow.down.circle.fill", help: "SaveX \(newer) çıktı. Güncelle…") { settings.showUpdate() }
                 }
             }
             .fixedSize()
@@ -528,7 +529,7 @@ struct MainView: View {
                 Button {
                     if let folder = FolderPrompt.create() { store.folderFilter = folder.id }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 11, weight: .bold))
+                    Image(systemName: "plus").font(.system(size: BarSize.icon, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 30, height: 30)
                         .contentShape(Capsule())
@@ -547,7 +548,7 @@ struct MainView: View {
         }
         .coordinateSpace(name: "tabs")
         .scrollIndicators(.never)
-        .frame(height: 38)
+        .frame(height: BarSize.height)
         .background(GeometryReader { bar in
             Color.clear
                 .onAppear { tabsWidth = bar.size.width }
@@ -610,7 +611,7 @@ struct MainView: View {
                 }
             }
             .padding(4)
-            .frame(height: 38)
+            .frame(height: BarSize.height)
             .barBackground()
             .fixedSize()
             .animation(.spring(response: 0.32, dampingFraction: 0.78), value: store.filter)
@@ -650,12 +651,12 @@ struct MainView: View {
             HStack(spacing: 12) {
                 if settings.updating {
                     ProgressView().controlSize(.small)
-                    Text("MarkX \(version) indiriliyor…")
+                    Text("SaveX \(version) indiriliyor…")
                         .font(.system(size: 13, weight: .medium))
                 } else {
                     Image(systemName: "arrow.down.circle.fill").font(.system(size: 15)).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("MarkX \(version) çıktı").font(.system(size: 13, weight: .semibold))
+                        Text("SaveX \(version) çıktı").font(.system(size: 13, weight: .semibold))
                         if let first = settings.updateNotes.first {
                             Text(first).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         }
@@ -669,7 +670,7 @@ struct MainView: View {
                             .background(Capsule().fill(Color.white))
                     }
                     .buttonStyle(.plain)
-                    .help("Yeni sürümü indirir, yerine koyar ve MarkX'i yeniden açar. Kitaplığına dokunulmaz.")
+                    .help("Yeni sürümü indirir, yerine koyar ve SaveX'i yeniden açar. Kitaplığına dokunulmaz.")
                     Button { withAnimation(Motion.spring) { settings.dismissUpdate() } } label: {
                         Text("Sonra").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
                             .padding(.horizontal, 6).frame(height: 26).contentShape(Rectangle())
@@ -794,21 +795,19 @@ extension View {
         }
     }
 
-    func barBackground() -> some View { glass(in: Capsule()) }
+    /// The one ground of everything in the top bar. Bare glass takes on whatever card is under it, so next to
+    /// each other one group came out dark and tall and another pale with its edges gone. A shared shade and a
+    /// thin rim give them all the same outline over any picture.
+    func barBackground(interactive: Bool = false) -> some View {
+        background(Capsule().fill(Color.black.opacity(0.32)))
+            .glass(in: Capsule(), interactive: interactive)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1).allowsHitTesting(false))
+    }
 }
 
-/// Lets neighbouring glass shapes blend into each other on macOS 26+.
-struct GlassGroup<Content: View>: View {
-    var spacing: CGFloat = 8
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: spacing) { HStack(spacing: spacing) { content } }
-        } else {
-            HStack(spacing: spacing) { content }
-        }
-    }
+/// The top bar's measures: every group is as tall as the next, and so is everything inside them.
+private enum BarSize {
+    static let height = 38.0, inner = 30.0, gap = 8.0, icon = 13.0, text = 13.0
 }
 
 /// The SAVEX logotype, drawn from the bundled artwork so the letterforms stay exact.
@@ -841,12 +840,12 @@ private struct Segment: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
-                if let label { Text(label).font(.system(size: 13, weight: .semibold)) }
+                Image(systemName: symbol).font(.system(size: BarSize.icon, weight: .semibold))
+                if let label { Text(label).font(.system(size: BarSize.text, weight: .semibold)) }
             }
             .foregroundStyle(active ? Color.black : Color.white.opacity(hover ? 0.95 : 0.6))
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(height: BarSize.inner)
             .background {
                 if active {
                     Capsule().fill(Color.white)
@@ -880,16 +879,16 @@ private struct KindChip: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: kind.barSymbol).font(.system(size: 12, weight: .semibold))
+                Image(systemName: kind.barSymbol).font(.system(size: BarSize.icon, weight: .semibold))
                 if active || labelled { Text(kind.label).font(.system(size: 13, weight: .semibold)).fixedSize() }
                 Text("\(count)")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: BarSize.text, weight: .medium))
                     .monospacedDigit()
                     .opacity(active ? 0.55 : 0.7)
             }
             .foregroundStyle(active ? Color.black : Color.white.opacity(hover ? 0.95 : 0.6))
-            .padding(.horizontal, 11)
-            .frame(height: 30)
+            .padding(.horizontal, 12)
+            .frame(height: BarSize.inner)
             .background {
                 if active {
                     Capsule().fill(Color.white)
@@ -971,11 +970,11 @@ private struct BarButton: View {
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: BarSize.icon, weight: .semibold))
                 .foregroundStyle(hover ? .primary : .secondary)
-                .frame(width: 38, height: 38)
+                .frame(width: BarSize.height, height: BarSize.height)
                 .contentShape(Circle())
-                .glass(in: Circle(), interactive: true)
+                .barBackground(interactive: true)
         }
         .buttonStyle(.pressable)
         .onHover { hover = $0 }
@@ -1037,7 +1036,7 @@ private struct EmptyState: View {
 /// The folders take the room they need as far as there is any, keeping some air on both sides; when there
 /// is not enough they scroll. In a narrow window it is the air that goes first.
 private struct TopBarLayout: Layout {
-    private let spacing = 10.0
+    private let spacing = BarSize.gap
 
     private func air(_ width: Double) -> Double { min(100, max(14, (width - 900) * 0.16)) }
 

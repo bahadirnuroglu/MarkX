@@ -12,7 +12,7 @@ enum GuideWindow {
             let fresh = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 780),
                                  styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                                  backing: .buffered, defer: false)
-            fresh.title = "MarkX Rehberi"
+            fresh.title = "SaveX Rehberi"
             fresh.titlebarAppearsTransparent = true
             fresh.titleVisibility = .hidden
             fresh.isReleasedWhenClosed = false
@@ -80,10 +80,10 @@ struct GuideView: View {
                                    .init("Görselin içindeki yazı da aranır."),
                                    .init("Üstteki Linkler, Görseller ve Notlar tek tıkla süzer.")]),
                 GuideTopic(id: "anywhere", symbol: "keyboard", title: "Her yerden kaydet",
-                           lead: "MarkX'in penceresi kapalıyken de, hangi uygulamada olursan ol.", picture: .menu,
+                           lead: "SaveX'in penceresi kapalıyken de, hangi uygulamada olursan ol.", picture: .menu,
                            lines: [.init("Çubuğu aç", shortcuts.display(.bar)), .init("Kopyaladığını kaydet", shortcuts.display(.clipboard)),
                                    .init("Ekrandan bir bölge al", shortcuts.display(.screenshot)),
-                                   .init("Finder'da ve çoğu uygulamada: sağ tık › MarkX'e Kaydet.")],
+                                   .init("Finder'da ve çoğu uygulamada: sağ tık › SaveX'e Kaydet.")],
                            act: ("Kısayolları değiştir", { ShortcutsWindow.show() })),
             ]),
             ("Düzenle", [
@@ -119,7 +119,7 @@ struct GuideView: View {
                 GuideTopic(id: "x", symbol: "bookmark", title: "X yer işaretleri",
                            lead: "Telefonda işaretle, Mac'te tek tuşla al.", picture: .x,
                            steps: ["İlk seferde Dosya › X Yer İşaretlerini Al'ı aç ve X'e giriş yap.", "Yer İşaretlerini Al'a bas; hepsi bir klasöre gelir.", "Sonra her defasında ⌘⇧X yeter: yalnızca yenileri alır."],
-                           lines: [.init("Yenileri getirirken, MarkX'ten sildiklerin geri gelmez.")],
+                           lines: [.init("Yenileri getirirken, SaveX'ten sildiklerin geri gelmez.")],
                            act: ("X yer işaretlerini al", { XBookmarks.shared.show() })),
                 GuideTopic(id: "import", symbol: "tray.and.arrow.down", title: "Tarayıcı ve Pinterest",
                            lead: "Var olan yer imlerini ve panolarını bir kerede taşı.",
@@ -130,13 +130,13 @@ struct GuideView: View {
             ("Sakla ve paylaş", [
                 GuideTopic(id: "backup", symbol: "externaldrive", title: "Yedek ve yeni Mac",
                            lead: "Bütün kitaplık tek bir dosyaya sığar.", picture: .backup,
-                           steps: ["Eski Mac'te Dosya › Kütüphaneyi Yedekle.", "Çıkan .markx dosyasını yeni Mac'e taşı (AirDrop, disk).", "Yeni Mac'te MarkX'i kur, dosyayı penceresine bırak."],
+                           steps: ["Eski Mac'te Dosya › Kütüphaneyi Yedekle.", "Çıkan .savex dosyasını yeni Mac'e taşı (AirDrop, disk).", "Yeni Mac'te SaveX'i kur, dosyayı penceresine bırak."],
                            lines: [.init("Yedekle", "⌘⇧E"), .init("Görseller, klasörler, kelimeler, notlar ve tarihler birebir gelir."),
                                    .init("Kısayol gibi kişisel ayarlar taşınmaz."), .init("Ayarlar'da haftalık yedeği açık tut.")],
                            act: ("Ayarları aç", { ShortcutsWindow.show() })),
                 GuideTopic(id: "share", symbol: "square.and.arrow.up", title: "Klasörü paylaş",
                            lead: "Klasör tek dosya olur; alan kişi istediklerini seçip ekler.", picture: .share,
-                           steps: ["Klasör sekmesine sağ tık › Klasörü Paylaş.", "Dosyayı gönder.", "Alan kişi onu MarkX penceresine bırakır."],
+                           steps: ["Klasör sekmesine sağ tık › Klasörü Paylaş.", "Dosyayı gönder.", "Alan kişi onu SaveX penceresine bırakır."],
                            lines: [.init("Gelen dosyayı aç", "⌘O")]),
                 GuideTopic(id: "data", symbol: "lock", title: "Verilerin ve güncelleme",
                            lead: "Her şey bu Mac'te durur. Bulut yok, hesap yok.", picture: .data,
@@ -146,7 +146,7 @@ struct GuideView: View {
                 GuideTopic(id: "keys", symbol: "command", title: "Bütün kısayollar", lead: "Tek sayfada.",
                            tables: [
                             ("Her uygulamada", [.init("Çubuğu aç", shortcuts.display(.bar)), .init("Kopyaladığını kaydet", shortcuts.display(.clipboard)), .init("Ekrandan bölge al", shortcuts.display(.screenshot))]),
-                            ("MarkX'te", [.init("Aramaya geç", "⌘K"), .init("Kaydet ya da ilk sonucu aç", "↵"), .init("Not olarak kaydet", "⌘↵"), .init("Kartlar arasında gez", "←→"), .init("Yaklaş, uzaklaş", "⌘kaydır"), .init("X'ten yenileri getir", "⌘⇧X"), .init("Kelimeleri aç", "⌘⇧K"), .init("Ayarlar", "⌘,"), .init("Bu rehber", "⌘?")]),
+                            ("SaveX'te", [.init("Aramaya geç", "⌘K"), .init("Kaydet ya da ilk sonucu aç", "↵"), .init("Not olarak kaydet", "⌘↵"), .init("Kartlar arasında gez", "←→"), .init("Yaklaş, uzaklaş", "⌘kaydır"), .init("X'ten yenileri getir", "⌘⇧X"), .init("Kelimeleri aç", "⌘⇧K"), .init("Ayarlar", "⌘,"), .init("Bu rehber", "⌘?")]),
                             ("Seçim", [.init("Ekle ya da çıkar", "⌘tık"), .init("Aradakileri seç", "⇧tık"), .init("Hepsini seç", "⌘A"), .init("Silmeyi geri al", "⌘Z")]),
                             ("Açık kayıtta", [.init("Önceki, sonraki", "←→"), .init("Linki aç", "⌘↵"), .init("Sil", "⌘⌫"), .init("Kapat", "esc")]),
                             ("Dosya", [.init("Yedekle", "⌘⇧E"), .init("Paylaşılan dosyayı aç", "⌘O"), .init("Yer imlerini içe aktar", "⌘⇧I")]),
@@ -448,7 +448,7 @@ private struct GuideArt: View {
                 arrow
                 VStack(spacing: 9) { HStack(spacing: 4) { key("⌘"); key("⇧"); key("X") }; caption("Mac'te bas") }
                 arrow
-                VStack(spacing: 8) { HStack(spacing: 4) { tile(.blue, .indigo, width: 40, height: 30); tile(.orange, .pink, width: 40, height: 30) }; caption("MarkX'te") }
+                VStack(spacing: 8) { HStack(spacing: 4) { tile(.blue, .indigo, width: 40, height: 30); tile(.orange, .pink, width: 40, height: 30) }; caption("SaveX'te") }
             }
         case .menu:
             ZStack(alignment: .topLeading) {
@@ -459,7 +459,7 @@ private struct GuideArt: View {
                     }
                 tile(.indigo, .pink, width: 86, height: 58).offset(x: 14, y: 30)
                 VStack(alignment: .leading, spacing: 0) {
-                    menuRow("Görseli Kopyala", false); menuRow("MarkX'e Kaydet", true); menuRow("Yeni Sekmede Aç", false)
+                    menuRow("Görseli Kopyala", false); menuRow("SaveX'e Kaydet", true); menuRow("Yeni Sekmede Aç", false)
                 }
                 .padding(4)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(white: 0.2)))
@@ -473,7 +473,7 @@ private struct GuideArt: View {
                 arrow
                 VStack(spacing: 6) {
                     Image(systemName: "doc.zipper").font(.system(size: 26, weight: .light))
-                    Text("kitaplık.markx").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                    Text("kitaplık.savex").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                 }
                 arrow
                 device("laptopcomputer", "Yeni Mac")
@@ -484,7 +484,7 @@ private struct GuideArt: View {
                 arrow
                 VStack(spacing: 6) {
                     Image(systemName: "doc").font(.system(size: 24, weight: .light))
-                    Text("paywall.markx").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+                    Text("paywall.savex").font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                 }
                 arrow
                 device("person.2", "Ekip")
@@ -493,7 +493,7 @@ private struct GuideArt: View {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.down.circle.fill").font(.system(size: 14)).foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("MarkX 1.4 çıktı").font(.system(size: 12, weight: .semibold))
+                    Text("SaveX 1.4 çıktı").font(.system(size: 12, weight: .semibold))
                     Text("Neler değişti, tek satırda").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
                 Text("Güncelle").font(.system(size: 11, weight: .semibold)).foregroundStyle(.black)

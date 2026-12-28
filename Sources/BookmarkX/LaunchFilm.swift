@@ -5,7 +5,7 @@ import SwiftUI
 /// The opening: the logo film, played whole. The wordmark comes up, then its last letter alone,
 /// the mark, and on that the introduction takes the window. (A live wave used to be drawn over the
 /// second half; it never looked right and was taken out.) The sound is the app's own
-/// (scripts/make-intro-sound.py).
+/// (scripts/make-sounds.py).
 struct LaunchFilm: NSViewRepresentable {
     /// The film is over; the introduction can take the window.
     let onDone: () -> Void

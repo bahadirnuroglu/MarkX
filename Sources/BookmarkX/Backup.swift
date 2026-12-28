@@ -4,15 +4,16 @@ import UniformTypeIdentifiers
 /// Moving to another Mac: export the whole library as one file, import it there.
 /// The file is a plain zip of the library folder (database + originals + thumbnails).
 enum Backup {
-    static let fileExtension = "markx"
-    /// Backups made before the rename still open.
-    static let legacyExtension = "bookmarkx"
+    static let fileExtension = "savex"
+    /// Files made under the app's earlier names still open.
+    static let legacyExtensions = ["markx", "bookmarkx"]
+    static var contentTypes: [UTType] { ([fileExtension] + legacyExtensions).compactMap { UTType(filenameExtension: $0) } }
 
     struct Failure: Error, CustomStringConvertible { let description: String }
 
     static var defaultName: String {
         let stamp = Date().formatted(.iso8601.year().month().day())
-        return "MarkX \(stamp).\(fileExtension)"
+        return "SaveX \(stamp).\(fileExtension)"
     }
 
     /// Runs `ditto` off the main thread; it handles large libraries without loading them into memory.
@@ -45,7 +46,7 @@ enum Backup {
             do {
                 let count = try await LibraryStore.shared.exportLibrary(to: url)
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-                alert("Yedek hazır", "\(count) kayıt tek dosyada. Yeni Mac'te MarkX'i kur, Dosya › Yedekten İçe Aktar ile bu dosyayı seç.")
+                alert("Yedek hazır", "\(count) kayıt tek dosyada. Yeni Mac'te SaveX'i kur, Dosya › Yedekten İçe Aktar ile bu dosyayı seç.")
             } catch {
                 alert("Yedek alınamadı", "Dosya yazılamadı. Başka bir konum seçip yeniden dene.\n\nAyrıntı: \(error)")
             }
@@ -56,7 +57,7 @@ enum Backup {
     static func importWithPanel() {
         let panel = NSOpenPanel()
         panel.title = "Yedekten İçe Aktar"
-        panel.allowedContentTypes = [UTType(filenameExtension: fileExtension), UTType(filenameExtension: legacyExtension), .zip].compactMap { $0 }
+        panel.allowedContentTypes = contentTypes + [.zip]
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         Task { @MainActor in
@@ -66,7 +67,7 @@ enum Backup {
                       ? "\(outcome.added) kayıt eklendi."
                       : "\(outcome.added) kayıt eklendi. \(outcome.skipped) kayıt sende zaten vardı, onlara dokunulmadı.")
             } catch {
-                alert("İçe aktarılamadı", "Bu dosya bir MarkX yedeği değil ya da bozuk.\n\nAyrıntı: \(error)")
+                alert("İçe aktarılamadı", "Bu dosya bir SaveX yedeği değil ya da bozuk.\n\nAyrıntı: \(error)")
             }
         }
     }
@@ -74,14 +75,14 @@ enum Backup {
     // MARK: Sharing a folder
 
     static func isPackage(_ url: URL) -> Bool {
-        [fileExtension, legacyExtension].contains(url.pathExtension.lowercased())
+        ([fileExtension] + legacyExtensions).contains(url.pathExtension.lowercased())
     }
 
     @MainActor
     static func shareFolder(_ folder: Folder) {
         let panel = NSSavePanel()
         panel.title = "Klasörü Paylaş"
-        panel.message = "Klasör tek dosya olur. Gönderdiğin kişi MarkX'te açıp bakar, isterse içe aktarır."
+        panel.message = "Klasör tek dosya olur. Gönderdiğin kişi SaveX'te açıp bakar, isterse içe aktarır."
         panel.nameFieldStringValue = "\(folder.name).\(fileExtension)"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -99,7 +100,7 @@ enum Backup {
     static func openSharedWithPanel() {
         let panel = NSOpenPanel()
         panel.title = "Paylaşılan Klasörü Aç"
-        panel.allowedContentTypes = [UTType(filenameExtension: fileExtension), UTType(filenameExtension: legacyExtension)].compactMap { $0 }
+        panel.allowedContentTypes = contentTypes
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         preview(url)
@@ -115,7 +116,7 @@ enum Backup {
                 AppActions.showLibrary()
                 LibraryStore.shared.sharedPreview = package
             } catch {
-                alert("Dosya açılamadı", "Bu bir MarkX dosyası değil ya da bozuk.\n\nAyrıntı: \(error)")
+                alert("Dosya açılamadı", "Bu bir SaveX dosyası değil ya da bozuk.\n\nAyrıntı: \(error)")
             }
         }
     }

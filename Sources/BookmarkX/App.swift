@@ -17,7 +17,7 @@ struct BookmarkXApp: App {
     }()
 
     var body: some Scene {
-        Window("MarkX", id: "main") {
+        Window("SaveX", id: "main") {
             MainView()
                 .environmentObject(store)
                 .frame(minWidth: 760, minHeight: 520)
@@ -60,7 +60,7 @@ struct BookmarkXApp: App {
                     .keyboardShortcut(",")
             }
             CommandGroup(replacing: .help) {
-                Button("MarkX Rehberi") { GuideWindow.show() }
+                Button("SaveX Rehberi") { GuideWindow.show() }
                     .keyboardShortcut("?")
                 Button("Tanıtımı İzle") {
                     AppActions.showLibrary(search: nil)
@@ -73,7 +73,7 @@ struct BookmarkXApp: App {
             MenuPanel().environmentObject(store)
         } label: {
             if let icon = Self.menuBarIcon {
-                Image(nsImage: icon).accessibilityLabel("MarkX")
+                Image(nsImage: icon).accessibilityLabel("SaveX")
             } else {
                 Image(systemName: "bookmark.fill")
             }
@@ -84,18 +84,20 @@ struct BookmarkXApp: App {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    /// "MarkX'e Kaydet" in the right-click menu of Finder and other apps (declared in Info.plist).
+    /// "SaveX'e Kaydet" in the right-click menu of Finder and other apps (declared in Info.plist).
     @objc func saveToMarkX(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         // What was clicked comes on its own pasteboard: files, a link, a picture or text. It goes to
         // the floating bar like anything else, to be given its word.
         guard let capture = Capture.fromPasteboard(pasteboard) else {
-            error.pointee = "MarkX bunu kaydedemedi." as NSString
+            error.pointee = "SaveX bunu kaydedemedi." as NSString
             return
         }
         // Not brought forward: the bar is a panel over whatever is in front, and the library
         // window coming up would take the keyboard from it (and close it).
         GlobalBar.shared.show(adding: capture)
     }
+
+    func applicationWillFinishLaunching(_ notification: Notification) { Rename.moveIfNeeded() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = self
@@ -107,13 +109,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let taken = Shortcuts.shared.unavailable.map { "\(Shortcuts.shared.display($0)) (\($0.title))" }.joined(separator: ", ")
                 let alert = NSAlert()
                 alert.messageText = "Bir kısayol başka bir uygulamada kullanılıyor"
-                alert.informativeText = "\(taken) MarkX'te çalışmayacak. Ayarlar'dan başka bir kısayol verebilirsin."
+                alert.informativeText = "\(taken) SaveX'te çalışmayacak. Ayarlar'dan başka bir kısayol verebilirsin."
                 alert.addButton(withTitle: "Ayarları Aç")
                 alert.addButton(withTitle: "Sonra")
                 if alert.runModal() == .alertFirstButtonReturn { ShortcutsWindow.show() }
             }
         }
         LocalBridge.shared.start()
+        Rename.settle()
         DebugHooks.run()
         Rest.watch()
         // Quietly, once the window is up: a weekly backup, and a look for a newer release. After that a few

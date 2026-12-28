@@ -262,7 +262,7 @@ struct MenuPanel: View {
                 Button("Ekrandan Bölge Al (\(shortcuts.display(.screenshot)))") { close(); Screenshot.capture() }
                 Button("X'ten Yenileri Getir") { close(); XBookmarks.shared.fetchNew() }
                 Divider()
-                Button("MarkX Rehberi") { close(); GuideWindow.show() }
+                Button("SaveX Rehberi") { close(); GuideWindow.show() }
                 Button("Kelimeleri Düzenle…") { close(); KeywordsWindow.show() }
                 Divider()
                 Button("Paylaşılan Klasörü Aç…") { close(); Backup.openSharedWithPanel() }
@@ -270,7 +270,7 @@ struct MenuPanel: View {
                 Button("Yedekten İçe Aktar…") { close(); Backup.importWithPanel() }
                 Button("Tarayıcı Yer İmlerini İçe Aktar…") { showLibrary(); store.showImport = true }
                 Divider()
-                Button("MarkX'ten Çık") { NSApp.terminate(nil) }
+                Button("SaveX'ten Çık") { NSApp.terminate(nil) }
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)

@@ -1,6 +1,6 @@
 import AppKit
 
-/// Being out of the way when nobody is looking. A minute after MarkX is left for another app it lets go of
+/// Being out of the way when nobody is looking. A minute after SaveX is left for another app it lets go of
 /// the pictures it can read again, and if its window is covered or closed, of the cards as well. The tiny
 /// stand-ins stay, so coming back is soft for a moment instead of slow.
 @MainActor

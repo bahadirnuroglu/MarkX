@@ -3,7 +3,7 @@ import ServiceManagement
 import SwiftUI
 
 /// The few things that are set once and then left alone: starting with the Mac, keeping a backup,
-/// the browser extension, and knowing when there is a newer MarkX.
+/// the browser extension, and knowing when there is a newer SaveX.
 @MainActor
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
@@ -30,14 +30,14 @@ final class AppSettings: ObservableObject {
 
     // MARK: Start with the Mac
 
-    /// Shortcuts and the browser extension only work while MarkX is running, so it should be.
+    /// Shortcuts and the browser extension only work while SaveX is running, so it should be.
     func setLaunchAtLogin(_ on: Bool) {
         guard !Self.testing else { return }
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             message = nil
         } catch {
-            message = "Mac açılışına eklenemedi. Sistem Ayarları › Genel › Giriş Öğeleri'nden MarkX'i elle ekleyebilirsin."
+            message = "Mac açılışına eklenemedi. Sistem Ayarları › Genel › Giriş Öğeleri'nden SaveX'i elle ekleyebilirsin."
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -80,15 +80,16 @@ final class AppSettings: ObservableObject {
     func backUpNow() async -> Bool {
         let fm = FileManager.default
         let stamp = Date().formatted(.iso8601.year().month().day())
-        let file = backupFolder.appending(path: "MarkX otomatik yedek \(stamp).\(Backup.fileExtension)")
+        let file = backupFolder.appending(path: "SaveX otomatik yedek \(stamp).\(Backup.fileExtension)")
         do {
             try fm.createDirectory(at: backupFolder, withIntermediateDirectories: true)
             _ = try await LibraryStore.shared.exportLibrary(to: file, quietly: true)
             lastBackup = Date()
             UserDefaults.standard.set(lastBackup, forKey: "backup.last")
             let old = ((try? fm.contentsOfDirectory(at: backupFolder, includingPropertiesForKeys: nil)) ?? [])
-                .filter { $0.lastPathComponent.hasPrefix("MarkX otomatik yedek ") && $0.pathExtension == Backup.fileExtension }
-                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+                .filter { $0.lastPathComponent.contains(" otomatik yedek ") && Backup.isPackage($0) }
+                // By the date in the name: the older ones carry the app's earlier name.
+                .sorted { $0.deletingPathExtension().lastPathComponent.suffix(10) > $1.deletingPathExtension().lastPathComponent.suffix(10) }
             for extra in old.dropFirst(4) { try? fm.removeItem(at: extra) }
             message = nil
             return true
@@ -157,9 +158,9 @@ final class AppSettings: ObservableObject {
             ?? URL(string: "https://github.com/bahadirnuroglu/MarkX/releases/latest/download/MarkX.zip")!
     }
 
-    /// One click: fetches the newest MarkX, checks it, puts it where this copy is, and opens it.
+    /// One click: fetches the newest SaveX, checks it, puts it where this copy is, and opens it.
     /// Nothing happens without that click, and the library (which lives elsewhere) is not touched.
-    /// MarkX only quits once the new copy is here and has been checked, so a failed download costs nothing.
+    /// SaveX only quits once the new copy is here and has been checked, so a failed download costs nothing.
     func installUpdate() async {
         guard !updating else { return }
         updating = true
@@ -178,7 +179,7 @@ final class AppSettings: ObservableObject {
             if alert.runModal() == .alertSecondButtonReturn { ItemActions.copy(string: Self.updateCommand) }
         }
         guard app.pathExtension == "app", fm.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
-            return fail("MarkX'in bulunduğu klasöre yazılamıyor (\(app.deletingLastPathComponent().path)).")
+            return fail("SaveX'in bulunduğu klasöre yazılamıyor (\(app.deletingLastPathComponent().path)).")
         }
         do {
             try fm.createDirectory(at: work, withIntermediateDirectories: true)
@@ -190,15 +191,16 @@ final class AppSettings: ObservableObject {
         } catch {
             return fail("İndirilemedi: \(error.localizedDescription)")
         }
+        // The download keeps the app's earlier name inside: copies from before the rename look for exactly that.
         let fresh = work.appending(path: "out/MarkX.app")
         guard let info = NSDictionary(contentsOf: fresh.appending(path: "Contents/Info.plist")),
               let version = info["CFBundleShortVersionString"] as? String,
               fm.isExecutableFile(atPath: fresh.appending(path: "Contents/MacOS/MarkX").path) else {
-            return fail("İndirilen dosyada MarkX bulunamadı.")
+            return fail("İndirilen dosyada SaveX bulunamadı.")
         }
         guard Self.isNewer(version, than: Self.version) else { return fail("İndirilen sürüm (\(version)) sendekinden yeni değil.") }
         // The swap happens after this copy has quit, so it is done by a small script that outlives it:
-        // wait for MarkX to be gone, set the old copy aside, put the new one in, and only then drop the
+        // wait for SaveX to be gone, set the old copy aside, put the new one in, and only then drop the
         // old one (if the new one cannot be put in, the old one comes back).
         let script = """
         APP="$1"; PID="$2"; NEW="$3"; WORK="$4"
@@ -223,7 +225,7 @@ final class AppSettings: ObservableObject {
         guard (try? script.write(to: file, atomically: true, encoding: .utf8)) != nil else { return fail("Güncelleme hazırlanamadı.") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/bash")
-        // Started through `nohup … &` so it is nobody's child when MarkX goes.
+        // Started through `nohup … &` so it is nobody's child when SaveX goes.
         process.arguments = ["-c", "nohup /bin/bash \"$0\" \"$@\" >/dev/null 2>&1 &", file.path, app.path,
                              String(ProcessInfo.processInfo.processIdentifier), fresh.path, work.path]
         guard (try? process.run()) != nil else { return fail("Güncelleme başlatılamadı.") }
@@ -247,9 +249,9 @@ final class AppSettings: ObservableObject {
     func showUpdate() {
         guard let newerVersion else { return }
         let alert = NSAlert()
-        alert.messageText = "MarkX \(newerVersion) çıktı"
+        alert.messageText = "SaveX \(newerVersion) çıktı"
         let news = updateNotes.isEmpty ? "" : "\n\n" + updateNotes.map { "• " + $0 }.joined(separator: "\n")
-        alert.informativeText = "Sende \(Self.version) var. Güncelle dersen MarkX yeni sürümü indirir, yerine koyar ve yeniden açılır. Kitaplığına dokunulmaz." + news
+        alert.informativeText = "Sende \(Self.version) var. Güncelle dersen SaveX yeni sürümü indirir, yerine koyar ve yeniden açılır. Kitaplığına dokunulmaz." + news
         alert.addButton(withTitle: "Güncelle")
         alert.addButton(withTitle: "Sonra")
         if alert.runModal() == .alertFirstButtonReturn {
@@ -258,7 +260,7 @@ final class AppSettings: ObservableObject {
     }
 }
 
-/// ⌘, — three small groups: the shortcuts, how MarkX runs, the backup. Each row is its name and its control;
+/// ⌘, — three small groups: the shortcuts, how SaveX runs, the backup. Each row is its name and its control;
 /// what more there is to say is in the tooltip.
 struct SettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
@@ -271,7 +273,7 @@ struct SettingsView: View {
                     Toggle("", isOn: Binding(get: { settings.launchAtLogin }, set: { settings.setLaunchAtLogin($0) }))
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
-                .help("Kısayollar yalnızca MarkX açıkken çalışır.")
+                .help("Kısayollar yalnızca SaveX açıkken çalışır.")
             }
             SettingsGroup("Yedek", note: settings.message ?? (settings.backupFolderIsDefault ? "Mac bozulursa bu yedek de gider. Başka bir disk ya da eşitlenen bir klasör daha güvenli." : nil),
                           warns: settings.message != nil) {
@@ -305,8 +307,8 @@ struct SettingsView: View {
     }
 
     private var version: String {
-        guard let newer = settings.newerVersion else { return "MarkX \(AppSettings.version) · Güncel" }
-        return settings.updating ? "MarkX \(newer) indiriliyor…" : "MarkX \(AppSettings.version) · \(newer) çıktı"
+        guard let newer = settings.newerVersion else { return "SaveX \(AppSettings.version) · Güncel" }
+        return settings.updating ? "SaveX \(newer) indiriliyor…" : "SaveX \(AppSettings.version) · \(newer) çıktı"
     }
 
     private var lastBackup: String {

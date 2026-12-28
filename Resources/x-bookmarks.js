@@ -1,4 +1,4 @@
-// Runs inside X's bookmarks page, in MarkX's own window (see XBookmarks.swift), signed in as the user.
+// Runs inside X's bookmarks page, in SaveX's own window (see XBookmarks.swift), signed in as the user.
 // X only keeps the posts near the screen in the page, so this scrolls through the list and notes each
 // post as it goes by, telling the window how far it is and handing everything over at the end.
 (() => {
@@ -6,7 +6,7 @@
   const run = (window.__markxCollecting = { stop: false });
   const tell = (message) => window.webkit.messageHandlers.markx.postMessage(message);
   const posts = new Map();
-  // Asked only for what is new: the posts MarkX has had before. The list is newest first, so a good run
+  // Asked only for what is new: the posts SaveX has had before. The list is newest first, so a good run
   // of those means the rest is known too. (One or two among new ones prove nothing.)
   const had = new Set(window.__markxKnown || []);
   delete window.__markxKnown;

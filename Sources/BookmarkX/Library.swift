@@ -76,7 +76,7 @@ final class LibraryStore: ObservableObject {
             let alert = NSAlert()
             alert.alertStyle = .critical
             alert.messageText = "Kitaplık açılamadı"
-            alert.informativeText = "MarkX kitaplık dosyasını okuyamadı. Dosyaların yerinde; bir yedeğin varsa ondan geri dönebilirsin.\n\nKonum: \(root.path)\nAyrıntı: \(error)"
+            alert.informativeText = "SaveX kitaplık dosyasını okuyamadı. Dosyaların yerinde; bir yedeğin varsa ondan geri dönebilirsin.\n\nKonum: \(root.path)\nAyrıntı: \(error)"
             alert.addButton(withTitle: "Klasörü Göster ve Çık")
             alert.runModal()
             NSWorkspace.shared.activateFileViewerSelecting([root])
@@ -988,7 +988,7 @@ final class LibraryStore: ObservableObject {
         try? db.run("DELETE FROM pending_downloads WHERE item_id = ?", [id])
     }
 
-    /// Pictures that were still coming in (or could not) when MarkX last quit.
+    /// Pictures that were still coming in (or could not) when SaveX last quit.
     private func resumeDownloads() async {
         try? db.exec("CREATE TABLE IF NOT EXISTS pending_downloads(item_id TEXT PRIMARY KEY, src TEXT, tries INTEGER DEFAULT 0)")
         let rows = (try? db.query("SELECT p.item_id, p.src FROM pending_downloads p JOIN items i ON i.id = p.item_id WHERE i.file IS NULL") { ($0.string(0) ?? "", $0.string(1) ?? "") }) ?? []

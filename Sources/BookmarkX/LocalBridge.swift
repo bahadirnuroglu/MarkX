@@ -52,7 +52,7 @@ final class LocalBridge {
 
         switch (request.method, request.path) {
         case ("GET", "/ping"):
-            send(connection, 200, #"{"app":"MarkX"}"#)
+            send(connection, 200, #"{"app":"SaveX"}"#)
 
         case ("POST", "/add") where trusted:
             guard let json = try? JSONSerialization.jsonObject(with: request.body) as? [String: Any] else {

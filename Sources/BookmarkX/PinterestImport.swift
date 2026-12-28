@@ -39,7 +39,7 @@ enum PinterestImport {
         guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
               let url = URL(string: "https://widgets.pinterest.com/v3/pidgets/" + encoded) else { return [] }
         var request = URLRequest(url: url, timeoutInterval: 20)
-        request.setValue("Mozilla/5.0 (Macintosh) MarkX", forHTTPHeaderField: "User-Agent")
+        request.setValue("Mozilla/5.0 (Macintosh) SaveX", forHTTPHeaderField: "User-Agent")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

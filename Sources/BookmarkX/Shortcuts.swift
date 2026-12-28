@@ -18,7 +18,7 @@ struct Shortcut: Codable, Equatable {
     }
 }
 
-/// The three things MarkX does from anywhere on the Mac.
+/// The three things SaveX does from anywhere on the Mac.
 enum ShortcutAction: String, CaseIterable, Identifiable {
     case bar, clipboard, screenshot
 

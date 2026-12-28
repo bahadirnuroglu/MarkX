@@ -543,7 +543,7 @@ struct CommandBarView: View {
                     .help("Temizle")
                 }
             }
-            // Choosing a file opens a file window, which belongs to MarkX itself: in the floating bar
+            // Choosing a file opens a file window, which belongs to SaveX itself: in the floating bar
             // nothing takes you out of the app you are in, so files come in there by dropping or pasting.
             if !model.floating {
                 Button { model.pickFiles() } label: {
@@ -781,7 +781,7 @@ enum FolderPrompt {
     @MainActor
     static func ask(title: String, message: String, value: String, confirm: String) -> String? {
         // From the floating bar, over whatever app you are in: the question comes up right there,
-        // like a system alert, instead of pulling MarkX's window forward.
+        // like a system alert, instead of pulling SaveX's window forward.
         if !NSApp.isActive || NSApp.keyWindow is NSPanel {
             return askHere(title: title, message: message, value: value, confirm: confirm)
         }
@@ -812,7 +812,7 @@ private final class PromptTarget: NSObject {
 }
 
 extension FolderPrompt {
-    /// The same question in a small panel that takes the keyboard without making MarkX the front app.
+    /// The same question in a small panel that takes the keyboard without making SaveX the front app.
     /// It comes up on the screen the pointer is on.
     @MainActor
     fileprivate static func askHere(title: String, message: String, value: String, confirm: String) -> String? {

@@ -1,4 +1,4 @@
-// Hands the page, link or image to the MarkX app, which opens its Quick Add panel
+// Hands the page, link or image to the SaveX app, which opens its Quick Add panel
 // so you can type keywords and press Return.
 const ENDPOINT = "http://127.0.0.1:48921/add";
 
@@ -10,9 +10,9 @@ async function send(payload, tabId) {
       body: JSON.stringify(payload),
     });
     if (!response.ok) throw new Error(String(response.status));
-    flash(tabId, "✓", "#1f9d55", "MarkX'e Kaydet");
+    flash(tabId, "✓", "#1f9d55", "SaveX'e Kaydet");
   } catch {
-    flash(tabId, "!", "#d64545", "MarkX açık değil. Uygulamayı açıp yeniden dene.");
+    flash(tabId, "!", "#d64545", "SaveX açık değil. Uygulamayı açıp yeniden dene.");
   }
 }
 
@@ -33,7 +33,7 @@ chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: "save",
-      title: "MarkX'e Kaydet",
+      title: "SaveX'e Kaydet",
       contexts: ["page", "link", "image", "video", "selection"],
     });
     // On the toolbar icon's own menu, so the page menu keeps its single entry.

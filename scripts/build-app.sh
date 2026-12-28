@@ -1,6 +1,7 @@
 #!/bin/bash
-# Builds the app and wraps it in build/MarkX.app
-# (The Swift target is still called BookmarkX; only the product the user sees is MarkX.)
+# Builds the app and wraps it in build/SaveX.app
+# (The app has had two earlier names. The Swift target is still BookmarkX and the program inside is still MarkX,
+# which copies from before the rename look for when they update; what the user sees is SaveX.)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -11,8 +12,8 @@ if [ -z "$BIN" ]; then
   BIN=.build/release/BookmarkX
 fi
 
-APP=build/MarkX.app
-rm -rf "$APP" build/BookmarkX.app
+APP=build/SaveX.app
+rm -rf "$APP" build/MarkX.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/MarkX"
 cp Resources/Info.plist "$APP/Contents/Info.plist"

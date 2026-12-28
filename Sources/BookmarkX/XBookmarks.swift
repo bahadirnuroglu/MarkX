@@ -3,7 +3,7 @@ import SwiftUI
 import WebKit
 
 /// Bringing in X bookmarks. X has no export for them, so its bookmarks page is opened in a window of
-/// our own: the user signs in there (on X's own page; MarkX never sees the password), presses one
+/// our own: the user signs in there (on X's own page; SaveX never sees the password), presses one
 /// button, and the list is read to its end and handed to the bar like any other board.
 @MainActor
 final class XBookmarks: NSObject, ObservableObject {
@@ -170,7 +170,7 @@ final class XBookmarks: NSObject, ObservableObject {
         window?.level = .floating
         web.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
             if case .failure(let error) = result {
-                NSLog("MarkX X bookmarks: %@", "\(error)")
+                NSLog("SaveX X bookmarks: %@", "\(error)")
                 self?.stage = .empty
                 self?.window?.level = .normal
             }
@@ -349,7 +349,7 @@ private struct XBookmarksView: View {
         case .browsing where model.blank: model.slow ? "Beklenenden uzun sürdü; bağlantını kontrol edip yenileyebilirsin." : "İlk açılış yarım dakikayı bulabilir."
         case .browsing: model.ready ? "Yalnızca bir klasörü almak istersen önce onu aç."
             : model.signedIn ? "Yer işaretli gönderiler görününce düğme açılır."
-            : "Giriş X'in kendi sayfasında yapılır; MarkX şifreni görmez. Oturum yalnızca bu Mac'te kalır."
+            : "Giriş X'in kendi sayfasında yapılır; SaveX şifreni görmez. Oturum yalnızca bu Mac'te kalır."
         }
     }
 }

@@ -72,7 +72,7 @@ final class GlowView: NSView, MTKViewDelegate {
         let library: MTLLibrary
         do { library = try device.makeLibrary(source: Self.source, options: nil) } catch {
             // Said out loud: a backdrop that quietly fails to compile is just a black window.
-            NSLog("MarkX backdrop: %@", "\(error)")
+            NSLog("SaveX backdrop: %@", "\(error)")
             return
         }
         let descriptor = MTLRenderPipelineDescriptor()

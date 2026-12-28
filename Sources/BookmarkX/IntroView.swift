@@ -14,14 +14,14 @@ struct IntroView: View {
     @ObservedObject private var shortcuts = Shortcuts.shared
     @State private var step = 0
     /// The sound of the scene on screen. Each scene has its own, made to its clock
-    /// (scripts/make-scene-sounds.py); it plays once when the screen comes up, not on every loop.
+    /// (scripts/make-sounds.py); it plays once when the screen comes up, not on every loop.
     @State private var sceneSound: AVAudioPlayer?
     @State private var forward = true
     @State private var began = Date()
     @State private var keyMonitor: Any?
     /// Real pictures for the cards, when there are any (see `IntroPictures`).
     @State private var pictures: [IntroPictures.Picture] = []
-    /// Offered on the last screen, on unless turned off: MarkX has to be running for any of this to work.
+    /// Offered on the last screen, on unless turned off: SaveX has to be running for any of this to work.
     @State private var startWithMac = true
 
     /// Debug: `--intro-step <n>` starts on that screen, `--intro-at <seconds>` holds its loop on one moment.
@@ -146,7 +146,7 @@ struct IntroView: View {
                             }
                             .toggleStyle(.checkbox)
                             .controlSize(zoom > 1.25 ? .large : .regular)
-                            .help("Kısayollar yalnızca MarkX açıkken çalışır.")
+                            .help("Kısayollar yalnızca SaveX açıkken çalışır.")
                             Text("Hepsi bu Mac'te kalır. Bulut yok, hesap yok.")
                                 .font(.system(size: 12 * zoom))
                                 .foregroundStyle(.white.opacity(0.4))
@@ -491,7 +491,7 @@ struct IntroView: View {
 }
 
 extension IntroView {
-    /// 4. In the browser: right-click something, choose MarkX, and it is in the bar.
+    /// 4. In the browser: right-click something, choose SaveX, and it is in the bar.
     func browser(_ t: Double) -> some View {
         let menu = Self.pop(t, 1.3, 0.45)
         let pick = Self.ramp(t, 2.3, 2.6)
@@ -529,8 +529,8 @@ extension IntroView {
 
             // the context menu, opening where the pointer is
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(["Görseli yeni sekmede aç", "Görseli kopyala", "MarkX'e Kaydet"], id: \.self) { title in
-                    let ours = title.hasPrefix("MarkX")
+                ForEach(["Görseli yeni sekmede aç", "Görseli kopyala", "SaveX'e Kaydet"], id: \.self) { title in
+                    let ours = title.hasPrefix("SaveX")
                     HStack(spacing: 8) {
                         if ours { Image(systemName: "xmark").font(.system(size: 9, weight: .heavy)) }
                         Text(title).font(.system(size: 13, weight: ours ? .semibold : .regular))

@@ -33,7 +33,7 @@ enum IntroOverlay {
         stage.backgroundColor = .clear
         stage.hasShadow = true
         stage.isReleasedWhenClosed = false
-        // Over every ordinary window, under the Dock, the menu bar and MarkX's own floating bar
+        // Over every ordinary window, under the Dock, the menu bar and SaveX's own floating bar
         // (the introduction asks you to try the shortcut, and the bar has to come up over it).
         stage.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
         stage.collectionBehavior = [.fullScreenAuxiliary, .stationary, .ignoresCycle]

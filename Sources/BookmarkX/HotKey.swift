@@ -23,7 +23,7 @@ final class HotKeyCenter {
                                          EventHotKeyID(signature: 0x424B_4D58, id: id),
                                          GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else {
-            NSLog("MarkX: could not register hot key \(keyCode) (\(status))")
+            NSLog("SaveX: could not register hot key \(keyCode) (\(status))")
             return false
         }
         handlers[id] = handler
@@ -50,7 +50,7 @@ private func hotKeyCallback(_: EventHandlerCallRef?, event: EventRef?, _: Unsafe
 }
 
 enum Screenshot {
-    /// Whether macOS lets MarkX see other apps' windows in a screenshot.
+    /// Whether macOS lets SaveX see other apps' windows in a screenshot.
     static var allowed: Bool { CGPreflightScreenCaptureAccess() }
 
     /// Shows macOS's own request (once), which leads to System Settings.
