@@ -96,7 +96,7 @@ struct MainView: View {
             if let index = selectedIndex {
                 // One dim layer for the whole visit, so stepping between items doesn't make it flicker. Plain, not
                 // glass: a window-sized blur is worked out again on every frame of the way in and out.
-                Color(white: 0.035).opacity(0.94).ignoresSafeArea().transition(.opacity)
+                Color(white: 0.035).opacity(0.94).ignoresSafeArea().transition(.opacity).zIndex(1)
                 DetailView(
                     item: store.items[index],
                     position: "\(index + 1) / \(store.items.count)",
@@ -112,6 +112,9 @@ struct MainView: View {
                 )
                 .id(store.items[index].id)
                 .transition(.opacity)
+                // Said outright: a view on its way out otherwise drops behind the rest, and the picture
+                // lingered in the gaps between the cards.
+                .zIndex(2)
             }
         }
         .background(
@@ -206,7 +209,8 @@ struct MainView: View {
         .sheet(isPresented: $store.showImport) {
             ImportView().environmentObject(store).preferredColorScheme(.dark)
         }
-        .animation(.spring(response: 0.36, dampingFraction: 0.86), value: selectedID)
+        // Out is shorter than in, and without a spring's long tail.
+        .animation(selectedID == nil ? .easeOut(duration: 0.16) : .spring(response: 0.36, dampingFraction: 0.86), value: selectedID)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: store.deleteToken)
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: selection.isEmpty)
         .preferredColorScheme(.dark)

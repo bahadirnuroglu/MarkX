@@ -35,6 +35,10 @@ enum DebugHooks {
         if args.contains("--self-update") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { Task { @MainActor in await AppSettings.shared.installUpdate() } }
         }
+        // --close-after <s>: closes the viewer (opened with --open), to look at how it leaves.
+        if let after = value(after: "--close-after").flatMap(Double.init) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + after) { MainActor.assumeIsolated { print("closing"); fflush(stdout); LibraryStore.shared.openRequest = "" } }
+        }
         // --guide [topic]: the guide, on that page.
         if args.contains("--guide") { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { GuideWindow.show() } }
         // --x-probe: the X window, printing what kind of page it is on (counts only).
