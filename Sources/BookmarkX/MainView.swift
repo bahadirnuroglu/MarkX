@@ -454,6 +454,7 @@ struct MainView: View {
                     BarButton(symbol: "arrow.clockwise", help: "X'ten yenileri getir (⌘⇧X)") { XBookmarks.shared.fetchNew() }
                 }
                 BarButton(symbol: "tray.and.arrow.down", help: "Yer imlerini içe aktar (⌘⇧I)") { store.showImport = true }
+                BarButton(symbol: "gearshape", help: "Ayarlar (⌘,)") { ShortcutsWindow.show() }
                 if let newer = settings.newerVersion {
                     BarButton(symbol: "arrow.down.circle.fill", help: "MarkX \(newer) çıktı. Güncelle…") { settings.showUpdate() }
                 }
