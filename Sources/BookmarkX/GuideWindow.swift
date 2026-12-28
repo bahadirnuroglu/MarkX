@@ -140,7 +140,7 @@ struct GuideView: View {
                            lines: [.init("Gelen dosyayı aç", "⌘O")]),
                 GuideTopic(id: "data", symbol: "lock", title: "Verilerin ve güncelleme",
                            lead: "Her şey bu Mac'te durur. Bulut yok, hesap yok.", picture: .data,
-                           lines: [.init("Yeni sürüm çıkınca çubuğun üstünde haber verilir."), .init("Güncelle'ye basman yeter; kayıtlarına dokunulmaz.")]),
+                           lines: [.init("Yeni sürüm çıkınca çubuğun üstünde haber verilir. Ayarlar'dan da denetleyebilirsin."), .init("Güncelle'ye basman yeter; kayıtlarına dokunulmaz.")]),
             ]),
             ("Başvuru", [
                 GuideTopic(id: "keys", symbol: "command", title: "Bütün kısayollar", lead: "Tek sayfada.",

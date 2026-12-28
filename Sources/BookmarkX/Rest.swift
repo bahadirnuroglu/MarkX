@@ -15,7 +15,13 @@ enum Rest {
     static func watch() {
         let center = NotificationCenter.default
         center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { later() } }
-        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in MainActor.assumeIsolated { wake() } }
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                wake()
+                // Coming back to the app is when news of a new version is seen, so it should be fresh then.
+                Task { await AppSettings.shared.checkForUpdate(patience: 3600) }
+            }
+        }
         // Uncovered without being clicked (another window moved away): the cards have to be there.
         center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: nil, queue: .main) { note in
             MainActor.assumeIsolated {

@@ -24,6 +24,9 @@ final class AppSettings: ObservableObject {
     @Published private(set) var dismissedVersion: String? = UserDefaults.standard.string(forKey: "update.dismissed")
     /// The update is being fetched or put in place.
     @Published private(set) var updating = false
+    /// Asking right now whether there is a newer version, and whether the last time brought no answer.
+    @Published private(set) var checking = false
+    @Published private(set) var checkFailed = false
     @Published var message: String?
 
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
@@ -101,23 +104,28 @@ final class AppSettings: ObservableObject {
 
     // MARK: Updates
 
-    /// Asks GitHub what the newest release is. Every few hours at most; says nothing about this Mac.
-    /// Mostly the answer is "nothing new" (304), a few hundred bytes.
-    func checkForUpdate() async {
-        guard !Self.testing else { return }
+    /// Asks GitHub what the newest release is, unless it was asked less than `patience` seconds ago; says
+    /// nothing about this Mac. Mostly the answer is "nothing new" (304), a few hundred bytes.
+    /// (Not without limit: GitHub answers 60 an hour for a whole office behind one address.)
+    func checkForUpdate(patience: TimeInterval = 3 * 3600) async {
+        guard !Self.testing || ProcessInfo.processInfo.environment["MARKX_UPDATE_CHECK"] != nil, !checking else { return }
         let defaults = UserDefaults.standard
         if let seen = defaults.string(forKey: "update.seen"), Self.isNewer(seen, than: Self.version) { newerVersion = seen }
-        if let last = defaults.object(forKey: "update.checked") as? Date, Date().timeIntervalSince(last) < 3 * 3600 { return }
+        if let last = defaults.object(forKey: "update.checked") as? Date, Date().timeIntervalSince(last) < patience { return }
         guard let url = URL(string: "https://api.github.com/repos/bahadirnuroglu/MarkX/releases/latest") else { return }
         var request = URLRequest(url: url, timeoutInterval: 15)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if let mark = defaults.string(forKey: "update.etag") { request.setValue(mark, forHTTPHeaderField: "If-None-Match") }
+        checking = true
+        checkFailed = true
+        defer { checking = false }
         guard let (data, answer) = try? await URLSession.shared.data(for: request), let response = answer as? HTTPURLResponse else { return }
-        if response.statusCode == 304 { defaults.set(Date(), forKey: "update.checked"); return }
+        if response.statusCode == 304 { defaults.set(Date(), forKey: "update.checked"); checkFailed = false; return }
         guard response.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tag = json["tag_name"] as? String else { return }
+        checkFailed = false
         defaults.set(Date(), forKey: "update.checked")
         defaults.set(response.value(forHTTPHeaderField: "Etag"), forKey: "update.etag")
         let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
@@ -295,8 +303,15 @@ struct SettingsView: View {
             }
             HStack(spacing: 10) {
                 Text(version).font(.system(size: 11)).foregroundStyle(.tertiary)
-                if settings.newerVersion != nil, !settings.updating { SettingsButton("Güncelle…") { settings.showUpdate() } }
+                if settings.newerVersion == nil {
+                    SettingsButton("Güncelleme denetle") { Task { await settings.checkForUpdate(patience: 0) } }
+                        .disabled(settings.checking)
+                } else if !settings.updating {
+                    SettingsButton("Güncelle…") { settings.showUpdate() }
+                }
             }
+            // What it says below the settings should be true when they are opened.
+            .task { await settings.checkForUpdate(patience: 600) }
             .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 22)
@@ -307,7 +322,9 @@ struct SettingsView: View {
     }
 
     private var version: String {
-        guard let newer = settings.newerVersion else { return "SaveX \(AppSettings.version) · Güncel" }
+        guard let newer = settings.newerVersion else {
+            return "SaveX \(AppSettings.version) · " + (settings.checking ? "Bakılıyor…" : settings.checkFailed ? "Şu an bakılamadı" : "Güncel")
+        }
         return settings.updating ? "SaveX \(newer) indiriliyor…" : "SaveX \(AppSettings.version) · \(newer) çıktı"
     }
 

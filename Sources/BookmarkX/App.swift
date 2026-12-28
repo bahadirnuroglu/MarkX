@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(5))
             await AppSettings.shared.backUpIfDue()
-            await AppSettings.shared.checkForUpdate()
+            await AppSettings.shared.checkForUpdate(patience: 600)
         }
         Rest.keepHouse()
     }
