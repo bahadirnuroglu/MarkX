@@ -259,6 +259,27 @@ enum DebugHooks {
                 exit(0)
             }
         }
+        // --panel-open: the real one, from the menu bar. It never takes the keyboard, so whoever is typing keeps typing.
+        if args.contains("--panel-open") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                // Its class only exists once it has been shown: show and hide it in one go, then show it for good.
+                MenuPanel.clickIcon()
+                guard let panel = NSApp.windows.first(where: { $0.className.contains("MenuBarExtraWindow") }), let kind = object_getClass(panel),
+                      let method = class_getInstanceMethod(kind, #selector(getter: NSWindow.canBecomeKey)) else {
+                    FileHandle.standardError.write(Data("no panel: \(NSApp.windows.map(\.className))\n".utf8)); return
+                }
+                MenuPanel.clickIcon(besides: panel)
+                let never: @convention(block) (AnyObject) -> Bool = { _ in false }
+                class_replaceMethod(kind, #selector(getter: NSWindow.canBecomeKey), imp_implementationWithBlock(never), method_getTypeEncoding(method))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { if !panel.isVisible { MenuPanel.clickIcon(besides: panel) } }
+            }
+        }
+        if args.contains("--panel-tree") { DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
+            guard let w = NSApp.windows.first(where: { $0.className.contains("MenuBarExtraWindow") }) else { return }
+            func walk(_ v: NSView, _ d: Int) { print(String(repeating: " ", count: d), v.className, v.frame, v.layer?.cornerRadius ?? -1); if d < 5 { v.subviews.forEach { walk($0, d + 1) } } }
+            setbuf(stdout, nil)
+            print(w.isOpaque, w.backgroundColor as Any, w.hasShadow, w.styleMask); if let r = w.contentView?.superview { walk(r, 0) }; fflush(stdout)
+        } }
         // --panel: show the menu-bar panel in a plain window, so it can be captured.
         if args.contains("--panel") {
             let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)

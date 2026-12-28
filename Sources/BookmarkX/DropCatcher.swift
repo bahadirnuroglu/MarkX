@@ -52,11 +52,14 @@ final class DropCatcher: NSView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        // Something of ours on its way out: it is already kept.
+        guard sender.draggingSource == nil else { return [] }
         hover(true)
         return .copy
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingSource == nil else { return [] }
         hover(true)
         return .copy
     }
