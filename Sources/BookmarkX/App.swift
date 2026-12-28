@@ -119,12 +119,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Rename.settle()
         DebugHooks.run()
         Rest.watch()
-        // Quietly, once the window is up: a weekly backup, and a look for a newer release. After that a few
-        // times a day, whenever it suits the Mac.
+        // Quietly, once the window is up: a weekly backup, and a look for a newer release, which goes on
+        // every few minutes for as long as SaveX runs.
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(5))
             await AppSettings.shared.backUpIfDue()
-            await AppSettings.shared.checkForUpdate(patience: 600)
+            AppSettings.shared.watchForUpdates()
         }
         Rest.keepHouse()
     }

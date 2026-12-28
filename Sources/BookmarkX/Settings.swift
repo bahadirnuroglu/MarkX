@@ -105,34 +105,63 @@ final class AppSettings: ObservableObject {
     // MARK: Updates
 
     /// Asks GitHub what the newest release is, unless it was asked less than `patience` seconds ago; says
-    /// nothing about this Mac. Mostly the answer is "nothing new" (304), a few hundred bytes.
-    /// (Not without limit: GitHub answers 60 an hour for a whole office behind one address.)
-    func checkForUpdate(patience: TimeInterval = 3 * 3600) async {
+    /// nothing about this Mac. Only the release page's address is asked for (it ends in the version), which is
+    /// small and, unlike the API, not limited to 60 an hour for a whole office. The API is asked once per
+    /// new version, for its notes.
+    func checkForUpdate(patience: TimeInterval = 3600) async {
         guard !Self.testing || ProcessInfo.processInfo.environment["MARKX_UPDATE_CHECK"] != nil, !checking else { return }
         let defaults = UserDefaults.standard
-        if let seen = defaults.string(forKey: "update.seen"), Self.isNewer(seen, than: Self.version) { newerVersion = seen }
-        if let last = defaults.object(forKey: "update.checked") as? Date, Date().timeIntervalSince(last) < patience { return }
-        guard let url = URL(string: "https://api.github.com/repos/bahadirnuroglu/MarkX/releases/latest") else { return }
-        var request = URLRequest(url: url, timeoutInterval: 15)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.cachePolicy = .reloadIgnoringLocalCacheData
-        if let mark = defaults.string(forKey: "update.etag") { request.setValue(mark, forHTTPHeaderField: "If-None-Match") }
+        let seen = defaults.string(forKey: "update.seen")
+        if let seen, Self.isNewer(seen, than: Self.version) { newerVersion = seen }
+        if let last = defaults.object(forKey: "update.checked") as? Date, (0..<patience).contains(Date().timeIntervalSince(last)) { return }
         checking = true
         checkFailed = true
         defer { checking = false }
-        guard let (data, answer) = try? await URLSession.shared.data(for: request), let response = answer as? HTTPURLResponse else { return }
-        if response.statusCode == 304 { defaults.set(Date(), forKey: "update.checked"); checkFailed = false; return }
-        guard response.statusCode == 200,
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let tag = json["tag_name"] as? String else { return }
+        var request = URLRequest(url: Self.latestPage, timeoutInterval: 15)
+        request.httpMethod = "HEAD"
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let answer = try? await URLSession.shared.data(for: request).1 as? HTTPURLResponse, answer.statusCode == 200,
+              let tag = answer.url?.lastPathComponent, tag.hasPrefix("v"), tag.dropFirst().first?.isNumber == true else { return }
         checkFailed = false
         defaults.set(Date(), forKey: "update.checked")
-        defaults.set(response.value(forHTTPHeaderField: "Etag"), forKey: "update.etag")
-        let latest = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
-        defaults.set(latest, forKey: "update.seen")
-        updateNotes = Self.notes(from: json["body"] as? String ?? "")
-        defaults.set(updateNotes, forKey: "update.notes")
+        let latest = String(tag.dropFirst())
+        if latest != seen {
+            updateNotes = await Self.fetchNotes(tag)
+            defaults.set(updateNotes, forKey: "update.notes")
+            defaults.set(latest, forKey: "update.seen")
+        }
         newerVersion = Self.isNewer(latest, than: Self.version) ? latest : nil
+    }
+
+    private static var latestPage: URL {
+        // (A test can point this at a page of its own.)
+        ProcessInfo.processInfo.environment["MARKX_UPDATE_PAGE"].flatMap(URL.init(string:))
+            ?? URL(string: "https://github.com/bahadirnuroglu/MarkX/releases/latest")!
+    }
+
+    /// What the version brings. Without an answer it is announced all the same, just without a line about it.
+    private static func fetchNotes(_ tag: String) async -> [String] {
+        guard let url = URL(string: "https://api.github.com/repos/bahadirnuroglu/MarkX/releases/tags/\(tag)") else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        guard let (data, answer) = try? await URLSession.shared.data(for: request), (answer as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return notes(from: json["body"] as? String ?? "")
+    }
+
+    private var lookout: Timer?
+
+    /// While SaveX runs, a new version is noticed within minutes of coming out.
+    func watchForUpdates() {
+        let every = ProcessInfo.processInfo.environment["MARKX_UPDATE_EVERY"].flatMap(Double.init) ?? 300
+        let timer = Timer(timeInterval: every, repeats: true) { _ in
+            Task { @MainActor in await AppSettings.shared.checkForUpdate(patience: every / 2) }
+        }
+        // Loosely timed, so the Mac can do it together with something else.
+        timer.tolerance = every / 5
+        RunLoop.main.add(timer, forMode: .common)
+        lookout = timer
+        Task { await checkForUpdate(patience: 0) }
     }
 
     /// The first few lines of a release note, without its list marks and headings.
@@ -311,7 +340,7 @@ struct SettingsView: View {
                 }
             }
             // What it says below the settings should be true when they are opened.
-            .task { await settings.checkForUpdate(patience: 600) }
+            .task { await settings.checkForUpdate(patience: 30) }
             .frame(maxWidth: .infinity)
         }
         .padding(.horizontal, 22)

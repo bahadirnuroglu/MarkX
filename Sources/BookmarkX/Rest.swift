@@ -19,7 +19,7 @@ enum Rest {
             MainActor.assumeIsolated {
                 wake()
                 // Coming back to the app is when news of a new version is seen, so it should be fresh then.
-                Task { await AppSettings.shared.checkForUpdate(patience: 3600) }
+                Task { await AppSettings.shared.checkForUpdate(patience: 30) }
             }
         }
         // Uncovered without being clicked (another window moved away): the cards have to be there.
@@ -71,7 +71,7 @@ enum Rest {
         NotificationCenter.default.post(name: end, object: nil)
     }
 
-    /// The weekly backup and the look for a newer release. The system picks the moment: when the Mac is up
+    /// The weekly backup. The system picks the moment: when the Mac is up
     /// anyway, not on battery at its last breath, together with other apps' chores.
     static func keepHouse() {
         let work = NSBackgroundActivityScheduler(identifier: "co.hubx.bookmarkx.chores")
@@ -82,7 +82,6 @@ enum Rest {
         work.schedule { done in
             Task { @MainActor in
                 await AppSettings.shared.backUpIfDue()
-                await AppSettings.shared.checkForUpdate()
                 done(.finished)
             }
         }
