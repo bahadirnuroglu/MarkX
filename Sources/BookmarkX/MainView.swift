@@ -1280,6 +1280,10 @@ struct ItemActions: View {
     let item: Item
 
     var body: some View {
+        if let picture = store.pictureURL(item) {
+            Button(item.kind == .image || item.kind == .link ? "Görseli Kopyala" : "Önizleme Görselini Kopyala") { ItemActions.copy(file: picture, asImage: true) }
+            Divider()
+        }
         if let link = item.url.flatMap(URL.init(string:)) {
             Button("Tarayıcıda Aç") { NSWorkspace.shared.open(link) }
             Button("Linki Kopyala") { ItemActions.copy(string: link.absoluteString) }
@@ -1289,7 +1293,7 @@ struct ItemActions: View {
         }
         if let file = store.fileURL(item) {
             Button("Aç") { NSWorkspace.shared.open(file) }
-            Button(item.kind == .image ? "Görseli Kopyala" : "Dosyayı Kopyala") { ItemActions.copy(file: file, asImage: item.kind == .image) }
+            if item.kind != .image { Button("Dosyayı Kopyala") { ItemActions.copy(file: file, asImage: false) } }
             Button("Finder'da Göster") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
         }
         if item.kind == .note {
@@ -1314,8 +1318,7 @@ struct ItemActions: View {
         NSPasteboard.general.setString(string, forType: .string)
     }
 
-    static func copy(file: URL, asImage: Bool) {
-        let pb = NSPasteboard.general
+    static func copy(file: URL, asImage: Bool, to pb: NSPasteboard = .general) {
         pb.clearContents()
         if asImage, let image = NSImage(contentsOf: file) {
             pb.writeObjects([image])

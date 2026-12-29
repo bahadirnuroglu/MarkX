@@ -46,6 +46,7 @@ struct DetailView: View {
                     // Only the thing itself takes the click and the drag; the empty part around it is
                     // outside, and a click there closes the viewer.
                     .modifier(Held(item: item))
+                    .modifier(PictureMenu(item: item))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .offset(x: settled ? 0 : Double(arrival) * 56)
                     .scaleEffect(settled || arrival != 0 ? 1 : 1.04)
@@ -332,6 +333,13 @@ struct DetailView: View {
                         row("Önizleme") { coverRow }
                     }
 
+                    // A video or a file: the picture it is seen by. (An image has its own button above.)
+                    if item.kind == .video || item.kind == .file, let picture = store.pictureURL(item) {
+                        row("Önizleme") {
+                            CopyPill(title: "Görseli kopyala") { ItemActions.copy(file: picture, asImage: true) }.frame(height: 28)
+                        }
+                    }
+
                     if item.kind != .note {
                         row("Not") { noteRow }
                     } else if !Links.find(in: note).isEmpty {
@@ -426,6 +434,7 @@ struct DetailView: View {
             }
             .frame(height: 28)
         } else {
+            HStack(spacing: 6) {
             Menu {
                 Button("Sayfanın Görüntüsünü Al") { Task { await store.shootCover(for: item.id) } }
                 Button("Görsel Seç…") { Covers.choose { store.setCover($0, for: item.id) } }
@@ -450,8 +459,12 @@ struct DetailView: View {
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .fixedSize()
-            .frame(height: 28)
             .help("Sayfanın gerçek görüntüsünü al ya da kendi görselini koy. Görseli önizlemenin üstüne de bırakabilirsin; ⌘V de olur.")
+            if let picture = store.pictureURL(item) {
+                CopyPill(title: "Görseli kopyala") { ItemActions.copy(file: picture, asImage: true) }
+            }
+            }
+            .frame(height: 28)
         }
     }
 
@@ -540,19 +553,19 @@ struct DetailView: View {
                 ActionButton(title: file == nil ? "Aç" : "Kaynağı aç", symbol: "arrow.up.right", primary: true) { Links.open(link) }
                     .help("Tarayıcıda aç (⌘↵)")
                 if let file, item.kind != .link {
-                    ActionButton(title: item.kind == .image ? "Görseli kopyala" : "Kopyala", symbol: "doc.on.doc") {
+                    ActionButton(title: item.kind == .image ? "Görseli kopyala" : "Kopyala", symbol: "doc.on.doc", copies: true) {
                         ItemActions.copy(file: file, asImage: item.kind == .image)
                     }
                 } else {
-                    ActionButton(title: "Linki kopyala", symbol: "link") { ItemActions.copy(string: link.absoluteString) }
+                    ActionButton(title: "Linki kopyala", symbol: "link", copies: true) { ItemActions.copy(string: link.absoluteString) }
                 }
             } else if let file {
-                ActionButton(title: "Kopyala", symbol: "doc.on.doc", primary: true) {
+                ActionButton(title: item.kind == .image ? "Görseli kopyala" : "Kopyala", symbol: "doc.on.doc", primary: true, copies: true) {
                     ItemActions.copy(file: file, asImage: item.kind == .image)
                 }
                 ActionButton(title: "Aç", symbol: "arrow.up.right") { Links.open(file) }
             } else if item.kind == .note {
-                ActionButton(title: "Notu kopyala", symbol: "doc.on.doc", primary: true) { ItemActions.copy(string: item.note) }
+                ActionButton(title: "Notu kopyala", symbol: "doc.on.doc", primary: true, copies: true) { ItemActions.copy(string: item.note) }
             }
         }
     }
@@ -667,6 +680,14 @@ private struct Held: ViewModifier {
                 .onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
                 .onDrag { ItemActions.dragProvider(for: item) }
         }
+    }
+}
+
+/// Right-click on the thing itself: what its card offers. A note keeps the menu of its text.
+private struct PictureMenu: ViewModifier {
+    let item: Item
+    func body(content: Content) -> some View {
+        if item.kind == .note { content } else { content.contextMenu { ItemActions(item: item) } }
     }
 }
 
@@ -810,16 +831,50 @@ private struct QuietButton: View {
     }
 }
 
+/// A small copy button in a row of the panel; it ticks when it has copied.
+private struct CopyPill: View {
+    let title: String
+    let action: () -> Void
+    @State private var done = false
+
+    var body: some View {
+        Button {
+            action()
+            done = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { done = false }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: done ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .semibold)).frame(width: 12)
+                Text(title).font(.system(size: 12, weight: .medium)).fixedSize()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.pressable)
+        .hoverLift(scale: 1.03)
+    }
+}
+
 private struct ActionButton: View {
     let title: String
     let symbol: String
     var primary = false
+    /// Copying shows nothing by itself, so the button ticks for a moment.
+    var copies = false
     let action: () -> Void
+    @State private var done = false
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            action()
+            guard copies else { return }
+            done = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { done = false }
+        } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 11, weight: .bold))
+                Image(systemName: done ? "checkmark" : symbol).font(.system(size: 11, weight: .bold)).frame(width: 14)
                 Text(title).font(.system(size: 13, weight: .semibold))
             }
             .foregroundStyle(primary ? Color.black : Color.white)

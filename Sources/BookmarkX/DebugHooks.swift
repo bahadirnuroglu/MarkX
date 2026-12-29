@@ -168,6 +168,21 @@ enum DebugHooks {
                     store.deleteFolder(folder.id)
                 }
 
+                // "Görseli Kopyala", on a clipboard of its own so the user's is left alone
+                let withPicture = store.items.first { $0.kind == .image && store.fileURL($0).map { FileManager.default.fileExists(atPath: $0.path) } == true }
+                check("there is a picture to copy", withPicture != nil)
+                if let image = withPicture, let picture = store.pictureURL(image) {
+                    let board = NSPasteboard.withUniqueName()
+                    ItemActions.copy(file: picture, asImage: true, to: board)
+                    let copied = NSImage(pasteboard: board)?.representations.first?.pixelsWide
+                    check("a picture is copied at its full size", copied != nil && copied == NSImage(contentsOf: picture)?.representations.first?.pixelsWide)
+                    if let name = image.thumbName {
+                        ItemActions.copy(file: store.thumbsDir.appending(path: name), asImage: true, to: board)
+                        check("what a card shows is copied as a picture", NSImage(pasteboard: board) != nil)
+                    }
+                    board.releaseGlobally()
+                }
+
                 // a bookmark import can be taken back whole
                 let countBefore = store.total
                 let marks = (1...5).map { ImportedBookmark(url: URL(string: "https://selftest.example/\($0)")!, title: "yer imi \($0)", folders: []) }
@@ -426,6 +441,20 @@ enum DebugHooks {
             print(name, "-> open:", viewerIsOpen)
         }
         let picture = LibraryStore.shared.items.first { $0.kind == .image }, link = LibraryStore.shared.items.first { $0.kind == .link }
+        // Right-click on the thing itself: which menu comes up. (Printed and put away again.)
+        let menus = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            guard let menu = note.object as? NSMenu else { return }
+            MainActor.assumeIsolated { print("menu:", menu.items.map { $0.isSeparatorItem ? "-" : $0.title }) }
+            // (A menu that is only just opening does not let itself be closed.)
+            RunLoop.main.add(Timer(timeInterval: 0.3, repeats: false) { _ in menu.cancelTracking() }, forMode: .common)
+        }
+        for item in [link, picture] {
+            await open(item)
+            if let press = NSEvent.mouseEvent(with: .rightMouseDown, location: NSPoint(x: (size.width - 340) / 2, y: size.height / 2), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(press, atStart: false) }
+            try? await Task.sleep(for: .seconds(1.2))
+        }
+        NotificationCenter.default.removeObserver(menus)
         await open(link)
         print("link open:", viewerIsOpen)
         if let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,

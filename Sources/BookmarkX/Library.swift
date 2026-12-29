@@ -94,6 +94,13 @@ final class LibraryStore: ObservableObject {
 
     // MARK: Reading
 
+    /// The picture an item is seen by: an image's own file, for anything else what its card shows.
+    func pictureURL(_ item: Item) -> URL? {
+        if item.kind == .image, let file = fileURL(item) { return file }
+        guard let name = item.thumbName else { return nil }
+        return thumbsDir.appending(path: name)
+    }
+
     func fileURL(_ item: Item) -> URL? {
         item.fileName.map { filesDir.appending(path: $0) }
     }
