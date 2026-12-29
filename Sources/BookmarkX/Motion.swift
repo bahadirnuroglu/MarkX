@@ -43,4 +43,34 @@ extension View {
 extension NSWindow {
     /// The library itself, not the guide, the settings or the X page, whose keys are their own.
     var isLibrary: Bool { identifier?.rawValue.hasPrefix("main") == true }
+
+    /// Whether a click fell on the outermost few points of the window.
+    func onEdge(_ event: NSEvent) -> Bool {
+        !NSRect(origin: .zero, size: frame.size).insetBy(dx: 10, dy: 10).contains(event.locationInWindow)
+    }
+
+    private static var before: NSRect?
+
+    /// As large as the screen allows, or back to the size it had. (Not `zoom`, which forgets that size.)
+    func fillScreen() {
+        guard !styleMask.contains(.fullScreen), let room = (screen ?? .main)?.visibleFrame else { return }
+        let full = abs(frame.width - room.width) < 4 && abs(frame.height - room.height) < 4
+        if !full { Self.before = frame }
+        let size = NSSize(width: min(1180, room.width * 0.8), height: min(780, room.height * 0.8))
+        let smaller = Self.before ?? NSRect(x: room.midX - size.width / 2, y: room.midY - size.height / 2, width: size.width, height: size.height)
+        setFrame(full ? smaller : room, display: true, animate: true)
+    }
+}
+
+/// The empty part of the top bar behaves as a title bar does: twice there fills the screen, a pull moves the window.
+struct TitleStrip: NSViewRepresentable {
+    func makeNSView(context: Context) -> Strip { Strip() }
+    func updateNSView(_ view: Strip, context: Context) {}
+
+    final class Strip: NSView {
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2 { window?.fillScreen() } else { window?.performDrag(with: event) }
+        }
+    }
 }

@@ -135,6 +135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Backup.preview(url)
     }
 
+    /// The Dock icon was clicked: that always means the library. Left to the system, a library in the Dock (or
+    /// closed) stayed there whenever another window of ours, the settings or the guide, was open.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard let library = NSApp.windows.first(where: \.isLibrary), library.isVisible else {
+            AppActions.showLibrary()
+            return false
+        }
+        return true
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// Something was dropped or captured into the floating bar and never given a keyword: it exists

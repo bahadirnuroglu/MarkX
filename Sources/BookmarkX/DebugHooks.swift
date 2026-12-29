@@ -342,6 +342,11 @@ enum DebugHooks {
         if args.contains("--probe-esc") {
             Task { @MainActor in try? await Task.sleep(for: .seconds(3)); await probeEsc(full: args.contains("full")); exit(0) }
         }
+        // --probe-window: into the Dock and back the way a click there asks for it, then double-clicks on the
+        // window's edges and in the gaps of the top bar, saying what became of the window after each.
+        if args.contains("--probe-window") {
+            Task { @MainActor in try? await Task.sleep(for: .seconds(3)); await probeWindow(); exit(0) }
+        }
         // --ask-folder: put up the new-folder question the way the floating bar does, to look at it.
         if args.contains("--ask-folder") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
@@ -445,7 +450,7 @@ enum DebugHooks {
 
     private static func probeEsc(full: Bool) async {
         guard let window = library else { return print("no window") }
-        func say(_ what: String) { print(what, "full:", window.styleMask.contains(.fullScreen), "frame:", window.frame, "focus:", type(of: window.firstResponder as Any), window.firstResponder.map { "\(type(of: $0))" } ?? "-") }
+        func say(_ what: String) { print(what, "viewer:", viewerIsOpen, "full:", window.styleMask.contains(.fullScreen), "frame:", window.frame, "focus:", type(of: window.firstResponder as Any), window.firstResponder.map { "\(type(of: $0))" } ?? "-") }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         if full { window.toggleFullScreen(nil); try? await Task.sleep(for: .seconds(2.5)) }
@@ -462,6 +467,51 @@ enum DebugHooks {
             try? await Task.sleep(for: .seconds(1.5))
             say("esc \(n)")
         }
+    }
+
+    private static func probeWindow() async {
+        guard let window = library else { return print("no window") }
+        func dock() async {
+            let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                                               targetDescriptor: .currentProcess(), returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            _ = try? event.sendEvent(options: .noReply, timeout: 2)
+            try? await Task.sleep(for: .seconds(1.5))
+        }
+        func say(_ what: String) { print(what, "| in the Dock:", window.isMiniaturized, "visible:", window.isVisible, "library windows:", NSApp.windows.filter(\.isLibrary).count) }
+        for other in ["alone", "with settings open"] {
+            if other != "alone" { ShortcutsWindow.show(); try? await Task.sleep(for: .seconds(0.5)) }
+            window.miniaturize(nil)
+            try? await Task.sleep(for: .seconds(1.5))
+            say("minimized, \(other)")
+            await dock()
+            say("Dock clicked, \(other)")
+            if window.isMiniaturized { window.deminiaturize(nil); try? await Task.sleep(for: .seconds(1)) }
+        }
+        window.close()
+        try? await Task.sleep(for: .seconds(0.5))
+        say("closed")
+        await dock()
+        print("Dock clicked, closed | visible:", library?.isVisible ?? false)
+
+        guard let window = library else { return }
+        window.setFrame(NSRect(x: 300, y: 200, width: 1180, height: 780), display: true)
+        try? await Task.sleep(for: .seconds(0.5))
+        func twice(_ name: String, _ x: Double, _ y: Double) async {
+            let before = window.frame
+            for clicks in 1...2 {
+                for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                    if let press = NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: window.frame.height - y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                      windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1) { NSApp.postEvent(press, atStart: false) }
+                    try? await Task.sleep(for: .seconds(0.04))
+                }
+            }
+            try? await Task.sleep(for: .seconds(1))
+            print(name, before.size, "->", window.frame, "viewer:", viewerIsOpen)
+        }
+        for (name, x, y) in [("left edge", 3.0, 400.0), ("right edge", -3, 400), ("bottom edge", 500, -3), ("corner", 3, -3), ("title strip", 600, 12), ("top bar, gap", 215, 52)] {
+            for _ in 1...2 { await twice(name, x < 0 ? window.frame.width + x : x, y < 0 ? window.frame.height + y : y) }
+        }
+        await twice("a button (settings)", window.frame.width - 24 - 20, 52)
     }
 
     private static func seed() {

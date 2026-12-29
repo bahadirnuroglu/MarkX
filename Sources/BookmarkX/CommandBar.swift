@@ -32,7 +32,7 @@ final class BarModel: ObservableObject {
     /// The folders a save goes into when none is picked: the tab that is open in the main window, none in the floating bar.
     var homeFolders: Set<String> = []
     /// False while something covers the bar (the viewer), so paste and typing don't land here.
-    var enabled = true
+    @Published var enabled = true
 
     let floating: Bool
     /// Main window: run the search. Floating bar: nothing to search in.
@@ -326,6 +326,7 @@ struct CommandBarView: View {
     var onClose: (() -> Void)?
     @FocusState private var focused: Bool
     @State private var pasteMonitor: Any?
+    @State private var hadFocus = false
 
     /// Words read from the queued things come first, then keywords already in use.
     private var suggestions: [String] {
@@ -368,6 +369,16 @@ struct CommandBarView: View {
         .onChange(of: model.pending.count) { _, _ in model.sync() }
         .onChange(of: model.focusTick) { _, _ in focused = true }
         .onChange(of: focused) { _, value in model.isFocused = value }
+        // Behind an open card the bar lets go of the keyboard: holding on to it, it took the first Esc (and the
+        // arrows, and anything typed) for itself. It has it back when the card is closed.
+        .onChange(of: model.enabled) { _, enabled in
+            if enabled {
+                if hadFocus { focused = true }
+            } else {
+                hadFocus = focused
+                focused = false
+            }
+        }
         .onAppear {
             focused = true
             installPaste()

@@ -8,7 +8,6 @@ import SwiftUI
 struct MenuPanel: View {
     @EnvironmentObject private var store: LibraryStore
     @ObservedObject private var shortcuts = Shortcuts.shared
-    @Environment(\.openWindow) private var openWindow
     @State private var query = ""
     @State private var results: [Item] = []
     /// How many more came from the same page as a row or tile (a post with four pictures is one of them).
@@ -343,8 +342,7 @@ struct MenuPanel: View {
 
     private func showLibrary() {
         close()
-        openWindow(id: "main")
-        NSApp.activate(ignoringOtherApps: true)
+        AppActions.showLibrary()
     }
 
     /// Closes the panel the way a click on the menu-bar icon would. Closing the window

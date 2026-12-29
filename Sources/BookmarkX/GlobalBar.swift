@@ -157,7 +157,7 @@ enum AppActions {
     static var openMain: () -> Void = {}
 
     static func showLibrary(search: String? = nil) {
-        openMain()
+        if let library = NSApp.windows.first(where: \.isLibrary), library.isMiniaturized { library.deminiaturize(nil) } else { openMain() }
         NSApp.activate(ignoringOtherApps: true)
         if let search { LibraryStore.shared.searchRequest = search }
     }

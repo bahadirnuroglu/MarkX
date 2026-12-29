@@ -35,6 +35,7 @@ struct MainView: View {
     @State private var lastOpenIndex = 0
     @ObservedObject private var settings = AppSettings.shared
     @State private var keyMonitor: Any?
+    @State private var edgeMonitor: Any?
     @Namespace private var segmentSpace
     @Namespace private var modeSpace
     @Namespace private var kindSpace
@@ -79,7 +80,8 @@ struct MainView: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
                 VStack(spacing: 10) {
-                    topBar
+                    // The gaps between the bars are the window's title bar: twice there fills the screen.
+                    topBar.background(TitleStrip().ignoresSafeArea())
                     Spacer(minLength: 0)
                     busyPill
                     updateStrip
@@ -183,6 +185,7 @@ struct MainView: View {
                 return true
             }
             installKeys()
+            installEdges()
             if CommandLine.arguments.contains("--globe") { globeMode = true }
             if CommandLine.arguments.contains("--grid") { globeMode = false }
             // Debug: `--paste-link <url>` queues a link as if it was pasted, then presses Return a few seconds later.
@@ -221,6 +224,8 @@ struct MainView: View {
     /// A click on a card. ⌘ adds or removes it from the selection, ⇧ selects the run
     /// from the last picked card, and a plain click opens it (or ends a selection).
     private func tap(_ item: Item) {
+        // The very edge is the window's, also where a card of the globe runs under it.
+        if let event = NSApp.currentEvent, let window = event.window, window.isLibrary, window.onEdge(event) { return }
         let flags = NSEvent.modifierFlags
         if flags.contains(.command) {
             if selection.contains(item.id) { selection.remove(item.id) } else { selection.insert(item.id) }
@@ -347,6 +352,20 @@ struct MainView: View {
                 return nil
             }
             return event
+        }
+    }
+
+    /// Twice on any edge of the window fills the screen, and twice again puts it back. (macOS itself only
+    /// pulls the one side out.) Not when the first click closed the viewer.
+    private func installEdges() {
+        guard edgeMonitor == nil else { return }
+        var free = false
+        edgeMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard let window = event.window, window.isLibrary, window.attachedSheet == nil else { return event }
+            if event.clickCount == 1 { free = selectedID == nil }
+            guard event.clickCount == 2, free, selectedID == nil, window.onEdge(event) else { return event }
+            window.fillScreen()
+            return nil
         }
     }
 
